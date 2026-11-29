@@ -46,7 +46,8 @@ class AnalyzeDreamJob < ApplicationJob
       # OpenAI を待つ間に夢が削除された。保存先がないので終える（リトライすると再課金される）
       Rails.logger.warn "[AnalyzeDreamJob] dream deleted during audio analysis dream_id=#{dream.id}"
     rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved => e
-      Rails.logger.error "Audio dream save failed after OpenAI call: #{e.message}"
+      # 検証エラーの文面は保存しようとした値に触れうるので、クラス名だけを出す
+      Rails.logger.error "[AnalyzeDreamJob] audio dream save failed after OpenAI call dream_id=#{dream.id} error_class=#{e.class}"
       # 保存できなかった代入を捨ててから記録する（残すと mark_failed! も同じ検証で失敗する）
       dream.reload.mark_failed!("分析は完了しましたが保存に失敗しました: #{e.message}")
       # ここでは raise しない — OpenAI 再課金を防ぐ

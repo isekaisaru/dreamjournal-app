@@ -109,16 +109,30 @@ class AudioAnalysisService
     )
 
     content = response.dig("choices", 0, "message", "content")
-    parsed = JSON.parse(content) rescue nil
+    if content.nil?
+      AiErrorLog.error(feature: :audio_analysis, category: :empty_response)
+      raise AnalysisError, "分析結果の解析に失敗しました。"
+    end
 
-    raise AnalysisError, "分析結果の解析に失敗しました。" unless parsed.is_a?(Hash)
+    begin
+      parsed = JSON.parse(content)
+    rescue JSON::ParserError => e
+      # e.message には壊れた応答（書き起こしの言い換え）が入るので出さない
+      AiErrorLog.error(feature: :audio_analysis, category: :invalid_json, error: e, response_length: content.length)
+      raise AnalysisError, "分析結果の解析に失敗しました。"
+    end
+
+    unless parsed.is_a?(Hash)
+      AiErrorLog.error(feature: :audio_analysis, category: :unexpected_shape, response_length: content.length)
+      raise AnalysisError, "分析結果の解析に失敗しました。"
+    end
 
     {
       analysis: parsed["analysis"].to_s,
       emotion_tags: Array(parsed["emotion_tags"])
     }
   rescue OpenAI::Error => e
-    Rails.logger.error e.message
+    AiErrorLog.error(feature: :audio_analysis, category: :api_error, error: e)
     raise AnalysisError, "AIとの通信に失敗しました。"
   end
 end
