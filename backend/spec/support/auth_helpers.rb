@@ -4,6 +4,14 @@ module AuthHelpers
 
   # ユーザーをログインさせてCookieトークンを取得する
   def login_user(user)
+    # トライアルは通常ログインを拒否する（安全性監査 S1）。本番のトライアル利用者は
+    # trial_login で受け取った Cookie のセッションで戻るので、テストでも
+    # 同じ形（セッション1つ＋アクセストークン）を直接用意する。
+    if user.trial_user?
+      AuthService.create_session(user)
+      return AuthService.encode_token(user.id)
+    end
+
     post '/auth/login', params: { email: user.email, password: 'password123' }, as: :json, headers: { 'HOST' => 'backend' }
 
     expect(response).to have_http_status(:ok)
