@@ -119,7 +119,9 @@ class AudioAnalysisService
     rescue JSON::ParserError => e
       # e.message には壊れた応答（書き起こしの言い換え）が入るので出さない
       AiErrorLog.error(feature: :audio_analysis, category: :invalid_json, error: e, response_length: content.length)
-      raise AnalysisError, "分析結果の解析に失敗しました。"
+      # cause: nil にしないと、本文の一部を message に持つ ParserError が cause として残り、
+      # ジョブが投げ直したときに Sentry の例外の連なりへ送られる
+      raise AnalysisError, "分析結果の解析に失敗しました。", cause: nil
     end
 
     unless parsed.is_a?(Hash)
@@ -133,6 +135,7 @@ class AudioAnalysisService
     }
   rescue OpenAI::Error => e
     AiErrorLog.error(feature: :audio_analysis, category: :api_error, error: e)
-    raise AnalysisError, "AIとの通信に失敗しました。"
+    # OpenAI::Error の message にも応答が入りうるので、cause に残さない
+    raise AnalysisError, "AIとの通信に失敗しました。", cause: nil
   end
 end

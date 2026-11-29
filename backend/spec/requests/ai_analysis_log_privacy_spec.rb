@@ -235,19 +235,41 @@ RSpec.describe 'AI の分析文と書き起こしをログに出さない', type
         expect_no_markers(log_output.string)
       end
 
-      it 'Sentry へ送るイベント（例外・ジョブ引数）に書き起こしも分析文も入らない' do
-        error = run_job
-
+      def sentry_payload_for(error)
         # sentry-rails の ActiveJob 連携が作るのと同じ形のイベントを、本番の before_send に通す
         event = Sentry::ErrorEvent.new(configuration: Sentry.configuration)
         event.add_exception_interface(error, mechanism: Sentry::Mechanism.new)
         event.extra = { active_job: 'AnalyzeDreamJob', arguments: [dream.id], job_id: 'job-id-for-spec' }
-        filtered = Sentry.configuration.before_send.call(event, {})
-        serialized = filtered.to_json_compatible.to_s
+        Sentry.configuration.before_send.call(event, {}).to_json_compatible.to_s
+      end
 
-        expect(serialized).to include('AnalysisError') # 何が起きたかは残る
-        expect_no_markers(serialized)
-        expect_no_markers(dream.reload.analysis_json.to_s) # 画面に返す失敗理由にも入らない
+      {
+        '途中で切れた JSON' => "{\"analysis\": \"#{ANALYSIS_MARKER}",
+        # JSON::ParserError の message に本文の先頭が入る形。cause に残ると Sentry に送られる
+        'JSON でない文' => "#{ANALYSIS_MARKER} です"
+      }.each do |label, broken_content|
+        it "#{label}: Sentry へ送るイベント（例外の連なり・ジョブ引数）に書き起こしも分析文も入らない" do
+          allow(chat_client).to receive(:chat).and_return(chat_response(broken_content))
+
+          error = run_job
+          serialized = sentry_payload_for(error)
+
+          expect(error.cause).to be_nil
+          expect(serialized).to include('AnalysisError') # 何が起きたかは残る
+          expect_no_markers(serialized)
+          expect_no_markers(dream.reload.analysis_json.to_s) # 画面に返す失敗理由にも入らない
+        end
+      end
+
+      it 'OpenAI のエラー: エラー文に応答が入っていても Sentry のイベントに入らない' do
+        allow(chat_client).to receive(:chat).and_raise(OpenAI::Error, "bad response: #{ANALYSIS_MARKER}")
+
+        error = run_job
+
+        expect(error).to be_a(AudioAnalysisService::AnalysisError)
+        expect(error.cause).to be_nil
+        expect_no_markers(sentry_payload_for(error))
+        expect_no_markers(log_output.string)
       end
     end
   end
