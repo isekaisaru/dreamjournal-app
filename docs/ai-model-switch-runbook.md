@@ -31,6 +31,11 @@
 | 言語 | `language: "ja"` | `languages: ["ja"]`（`language` は送らない） |
 | 形式 | `response_format: "json"` | 同じ |
 
+### 公式ページとの照合（2026-11-30、実 API は呼んでいない）
+- 確認済み: `max_tokens` は非推奨で `max_completion_tokens` が後継。gpt-6-luna の `reasoning_effort` は none / low / medium（既定）/ high / xhigh / max。`languages` は gpt-transcribe 用の配列
+- 注意: 汎用の一覧にある `minimal` は gpt-6-luna のページに無い。`OPENAI_REASONING_EFFORT=minimal` は設定しない（既定の low を使う）
+- 未確認（ページに記載なし）: gpt-6-luna の `response_format: json_object`、推論モデルでの temperature の扱い、gpt-transcribe の `response_format: "json"`。開発環境の比較テスト（承認後）で最初に確かめる。失敗したら 4. 復旧 の手順で戻す
+
 ## 2. 切り替える前（開発環境）
 
 1. **比較テスト**（OpenAI を実際に呼ぶ＝少額の課金。本人の承認後に）
