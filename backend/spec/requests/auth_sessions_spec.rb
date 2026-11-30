@@ -110,13 +110,11 @@ RSpec.describe 'Auth sessions (refresh token digest)', type: :request do
   end
 
   describe 'PATCH /auth/convert_trial' do
-    let!(:trial_user) do
-      create(:user, trial_user: true, email: 'trial-session@example.com', password: 'password123',
-                    password_confirmation: 'password123')
-    end
-
     it '昇格時に旧セッションが全て失効し、新セッションだけが有効になる' do
-      post '/auth/login', params: { email: trial_user.email, password: 'password123' }, as: :json, headers: host
+      # トライアルは通常ログインできないので、本番と同じく trial_login から始める
+      post '/auth/trial_login', as: :json, headers: host
+      expect(response).to have_http_status(:created)
+      trial_user = User.find(json_response['user']['id'])
       old_token = response.cookies['refresh_token']
       access_token = response.cookies['access_token']
 
