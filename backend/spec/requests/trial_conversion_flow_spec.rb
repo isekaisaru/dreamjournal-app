@@ -31,17 +31,6 @@ require 'rails_helper'
 RSpec.describe 'Trial P3: trialユーザーの夢が本登録後も残る導線', type: :request do
   let(:host) { { 'HOST' => 'backend' } }
 
-  let(:trial_params) do
-    {
-      trial_user: {
-        email: 'p3_trial@example.com',
-        username: 'p3_trial',
-        password: 'trial_password_123',
-        password_confirmation: 'trial_password_123'
-      }
-    }
-  end
-
   let(:convert_params) do
     {
       user: {
@@ -59,8 +48,10 @@ RSpec.describe 'Trial P3: trialユーザーの夢が本登録後も残る導線'
 
   # /trial 画面で「AIにきいてみる」を押したときに実際に走るAPI
   def trial_login!
-    post '/auth/trial_login', params: trial_params, as: :json, headers: host
+    # 画面はメール・パスワードを送らない（サーバーがランダムに発行する）
+    post '/auth/trial_login', as: :json, headers: host
     expect(response).to have_http_status(:created)
+    User.find(json_response['user']['id'])
   end
 
   # /home の「夢を記録する」から夢を保存するのと同じAPI
@@ -78,10 +69,8 @@ RSpec.describe 'Trial P3: trialユーザーの夢が本登録後も残る導線'
 
   it 'trial_login → /dreamsでDB保存 → convert_trial のあとも同じ夢が残る' do
     # --- ① trialユーザーとしてログインする -------------------------------
-    trial_login!
+    user = trial_login!
     expect(json_response['user']['trial_user']).to be true
-
-    user = User.find_by(email: 'p3_trial@example.com')
     expect(user).to be_present
     user_id_before = user.id
 
@@ -120,7 +109,15 @@ RSpec.describe 'Trial P3: trialユーザーの夢が本登録後も残る導線'
     expect(saved_dream.reload.user_id).to eq(user_id_before)
 
     # 昇格でUserが増えていないことも明示しておく
-    expect(User.where(email: %w[p3_trial@example.com p3_real@example.com]).count).to eq(1)
+    expect(User.where(email: 'p3_real@example.com').count).to eq(1)
+
+    # --- ⑦ 本登録後は、自分で決めたメール・パスワードで通常ログインできる ----
+    # （トライアル中は通常ログインを拒否するが、昇格後は普通のユーザー）
+    reset!
+    post '/auth/login', params: { email: 'p3_real@example.com', password: 'real_password_123' },
+                        as: :json, headers: host
+    expect(response).to have_http_status(:ok)
+    expect(dream_ids_in_list).to include(dream_id)
   end
 
   it '昇格に失敗したときは trial のままで、保存済みの夢も消えない' do
@@ -128,8 +125,7 @@ RSpec.describe 'Trial P3: trialユーザーの夢が本登録後も残る導線'
     # 「失敗しても巻き戻って夢が残る」ことも P3 の安全性の一部なので一緒に守る。
     create(:user, email: 'taken@example.com', username: 'taken_user')
 
-    trial_login!
-    user = User.find_by(email: 'p3_trial@example.com')
+    user = trial_login!
     dream_id = create_dream!
 
     patch '/auth/convert_trial',
