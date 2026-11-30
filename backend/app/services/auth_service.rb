@@ -48,8 +48,13 @@ class AuthService
   # ログイン処理
   # 多端末対応: 既存セッションは失効させず、新しいセッションを追加する
   def self.login(email, password, user_agent: nil, ip_address: nil)
-    user = User.find_by(email: email.downcase)
-    if user&.authenticate(password)
+    user = User.find_by(email: email.to_s.downcase)
+    # トライアル（本登録前）のアカウントは、メール＋パスワードでは入れない。
+    # 以前の /trial 画面は全員に同じ固定パスワードを送っていたため、
+    # メールさえ推測できれば他人の夢が読めた（安全性監査 S1）。
+    # 正規のトライアル利用者は Cookie のセッションで戻るので、この入口は使っていない。
+    # 「トライアルだから拒否した」と区別できないよう、通常の失敗と同じ文言・同じ例外にする。
+    if user && !user.trial_user? && user.authenticate(password)
       access_token = encode_token(user.id)
       refresh_token = create_session(user, user_agent: user_agent, ip_address: ip_address)
       # 🛡️ セキュア化：トークン本文は出力せず、成功の事実のみをログに残す
@@ -86,12 +91,17 @@ class AuthService
   end
 
   # トライアルユーザーを作成する
-  def self.create_trial_user(params, user_agent: nil, ip_address: nil)
+  # 識別子（email / username）とパスワードは、すべてサーバーでランダムに発行する。
+  # クライアントから送られた値は使わない（以前は画面が固定パスワードを送っていた）。
+  # パスワードはどこにも返さず、ログにも残さない。本人も知らない値なので、
+  # トライアル中に戻れる手段は Cookie のセッションだけになる。
+  def self.create_trial_user(user_agent: nil, ip_address: nil)
+    credentials = generate_trial_credentials
     user = User.new(
-      email: params[:email]&.downcase,
-      username: params[:username],
-      password: params[:password],
-      password_confirmation: params[:password_confirmation],
+      email: credentials[:email],
+      username: credentials[:username],
+      password: credentials[:password],
+      password_confirmation: credentials[:password],
       trial_user: true
     )
     if user.save
@@ -100,11 +110,28 @@ class AuthService
       Rails.logger.info "トライアルユーザーID: #{user.id} のセッションを作成しました。" if Rails.env.development?
       { access_token: access_token, refresh_token: refresh_token, user: user }
     else
-      raise RegistrationError.new(user.errors.full_messages.join(", "), validation_details(user))
+      # 中身（自動発行した値）はエラー文に含めない
+      raise RegistrationError, "トライアルユーザー登録中にエラーが発生しました。"
     end
-  rescue ActiveRecord::RecordInvalid => e
-    Rails.logger.error "トライアルユーザー作成成功後、セッション作成に失敗 error_class=#{e.class}"
+  rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique => e
+    Rails.logger.error "トライアルユーザー作成に失敗 error_class=#{e.class}"
     raise RegistrationError, "トライアルユーザー登録中にエラーが発生しました。"
+  end
+
+  # トライアル用の識別子と秘密値をランダムに作る。
+  # - id: 128bit のランダム値。時刻を使わないので推測できない
+  # - password: 256bit 相当のランダム値。User のパスワード規則（英字と数字を含む）を
+  #   必ず満たすよう、固定の英字と数字を1文字ずつ足す（強さはランダム部分で担保）
+  # - メールの末尾は従来どおり予約ドメイン example.com（RFC 2606）。実在の宛先に届かない
+  TRIAL_EMAIL_DOMAIN = "example.com".freeze
+
+  def self.generate_trial_credentials
+    id = SecureRandom.hex(16)
+    {
+      email: "trial_#{id}@#{TRIAL_EMAIL_DOMAIN}",
+      username: "trial_#{id}",
+      password: "#{SecureRandom.urlsafe_base64(32)}a1"
+    }
   end
 
   # トライアルユーザーを本登録ユーザーへ昇格する

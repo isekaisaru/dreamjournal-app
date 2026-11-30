@@ -150,15 +150,10 @@ export default function TrialPage() {
 
     setIsLoggingIn(true);
     try {
-      const timestamp = Date.now();
-      const res = await apiClient.post<{ user: User }>("/auth/trial_login", {
-        trial_user: {
-          email: `trial_${timestamp}@example.com`,
-          username: `trial_${timestamp}`,
-          password: "trial_password_123",
-          password_confirmation: "trial_password_123",
-        },
-      });
+      // メール・パスワードはサーバーがランダムに発行する（画面からは送らない）。
+      // 以前は全員が同じ固定パスワードだったため、通常ログインで他人の体験用
+      // アカウントに入れてしまった。体験中に戻る手段は Cookie のセッションだけ。
+      const res = await apiClient.post<{ user: User }>("/auth/trial_login");
       if (res?.user) {
         login({ ...res.user, id: String(res.user.id) });
       }
