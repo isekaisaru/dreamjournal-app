@@ -207,6 +207,15 @@ RSpec.describe AnalyzeDreamJob, type: :job do
       expect(AiUsageLog.where(id: reservation.usage_log_id)).not_to exist
     end
 
+    it "前の試行で時間切れがあった予約は、リトライ前に夢が削除されても返さない" do
+      reservation = reserve!
+      dream.destroy!
+
+      described_class.new.perform(dream.id, mode: "audio", reservation: reservation.to_h.merge("outcome_unknown" => true))
+
+      expect(AiUsageLog.where(id: reservation.usage_log_id)).to exist
+    end
+
     it "返却は1回分だけ（同じ控えで2回返しても、回数は1つしか戻らない）" do
       user.update!(trial_user: true, trial_audio_count: 0)
       reservation = reserve!

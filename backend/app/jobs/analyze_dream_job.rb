@@ -214,6 +214,12 @@ class AnalyzeDreamJob < ApplicationJob
   def release_audio_slot(reason)
     return unless @reservation
 
+    if @outcome_unknown
+      # 前の試行で時間切れがあった予約は、どの経路でも返さない（OpenAI 側で課金済みかもしれない）
+      Rails.logger.warn "[audio_usage] slot kept (outcome unknown) reason=#{reason} usage_log_id=#{@reservation.usage_log_id.inspect}"
+      return
+    end
+
     released = AudioUsageQuota.release!(@reservation)
     Rails.logger.info "[audio_usage] slot released=#{released} reason=#{reason} usage_log_id=#{@reservation.usage_log_id.inspect}"
   rescue ActiveRecord::ActiveRecordError => e
