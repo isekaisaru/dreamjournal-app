@@ -162,6 +162,39 @@ RSpec.describe AnalyzeDreamJob, type: :job do
     end
   end
 
+  describe "途中の時間切れを最終判定に引き継ぐ" do
+    include ActiveJob::TestHelper
+
+    around do |example|
+      original = ActiveJob::Base.queue_adapter
+      ActiveJob::Base.queue_adapter = :test
+      example.run
+    ensure
+      ActiveJob::Base.queue_adapter = original
+    end
+
+    it "1回目が時間切れで、最後が別の失敗でも、枠は返さない（結果不明が残っているため）" do
+      reservation = reserve!
+      calls = 0
+      allow(service).to receive(:transcribe) do
+        calls += 1
+        raise Faraday::TimeoutError if calls == 1
+
+        raise AudioAnalysisService::TranscriptionError, "x"
+      end
+
+      expect do
+        perform_enqueued_jobs do
+          described_class.perform_later(dream.id, mode: "audio", reservation: reservation.to_h)
+        end
+      end.to raise_error { |e| expect(e.respond_to?(:error) ? e.error : e).to be_a(AudioAnalysisService::TranscriptionError) }
+
+      expect(calls).to eq(3)
+      expect(AiUsageLog.where(id: reservation.usage_log_id)).to exist
+      expect(dream.reload.analysis_status).to eq("failed")
+    end
+  end
+
   describe "枠の返却（リトライなし）" do
     it "夢が先に削除されていたら、AI を呼ばずに枠を返す" do
       reservation = reserve!

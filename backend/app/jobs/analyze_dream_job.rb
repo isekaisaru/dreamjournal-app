@@ -16,6 +16,10 @@ class AnalyzeDreamJob < ApplicationJob
   # 分析中（pending）の analysis_json は画面に出ない。完了時に結果で上書きする。
   TRANSCRIPT_STASH_KEY = "pending_transcript".freeze
 
+  # 途中の試行で時間切れ（結果不明）があったことの印。予約の控え（ジョブ引数）に書き、
+  # リトライで積み直すときにも残す。最後の試行が別の失敗でも、枠は返さない
+  OUTCOME_UNKNOWN_KEY = "outcome_unknown".freeze
+
   # DB（analysis_json.error）に残す失敗理由は固定文言だけにする。
   # 例外の message には AI の応答や保存しようとした値が入ることがあり、
   # 本人の画面・バックアップ・DB を読める人に中身が漏れるため。
@@ -37,6 +41,8 @@ class AnalyzeDreamJob < ApplicationJob
 
   def perform(dream_id, mode: nil, reservation: nil)
     @reservation = AudioUsageQuota::Reservation.from_h(reservation)
+    # 前の試行で時間切れがあったか（リトライのジョブ引数で引き継ぐ）
+    @outcome_unknown = reservation.is_a?(Hash) && reservation.transform_keys(&:to_s)[OUTCOME_UNKNOWN_KEY] == true
     dream = Dream.find_by(id: dream_id)
     unless dream
       # 待つ間に夢が削除された。AI を呼ぶ前なので枠を返す
@@ -112,6 +118,7 @@ class AnalyzeDreamJob < ApplicationJob
   rescue *AudioAnalysisService::TIMEOUT_ERRORS => e
     AiErrorLog.error(feature: :audio_analysis, category: :timeout, error: e, dream_id: dream.id)
     @failure_key = :timeout
+    remember_outcome_unknown!
     raise e
   rescue StandardError => e
     AiErrorLog.error(feature: :audio_analysis, category: :unexpected_error, error: e, dream_id: dream.id)
@@ -183,14 +190,25 @@ class AnalyzeDreamJob < ApplicationJob
     # DB には分類ごとの固定文言だけを入れる（例外の message は入れない）
     safe_mark_failed(dream, FAILURE_MESSAGES[@failure_key || :unexpected]) if dream
 
-    if AudioAnalysisService::TIMEOUT_ERRORS.any? { |klass| error.is_a?(klass) }
-      # 時間切れは OpenAI 側で処理が終わって課金されたかもしれない（結果不明）。枠は返さず記録だけ残す
+    if @outcome_unknown || AudioAnalysisService::TIMEOUT_ERRORS.any? { |klass| error.is_a?(klass) }
+      # どこかの試行で時間切れがあれば、OpenAI 側で処理が終わって課金されたかもしれない（結果不明）。枠は返さず記録だけ残す
       Rails.logger.warn "[audio_usage] slot kept (outcome unknown) usage_log_id=#{@reservation&.usage_log_id.inspect} error_class=#{error.class}"
     else
       release_audio_slot(:retries_exhausted)
     end
     # 例外を投げ直して、Sentry と ActiveJob に最終失敗を伝える（message は固定文言か HTTP の状態だけ）
     raise error
+  end
+
+  # 時間切れがあったことを、リトライで積み直すジョブ引数（予約の控え）に書いておく。
+  # ActiveJob はリトライのときに arguments を直列化し直すので、次の試行に引き継がれる
+  def remember_outcome_unknown!
+    @outcome_unknown = true
+    options = arguments.last
+    return unless options.is_a?(Hash)
+
+    reservation = options[:reservation] || options["reservation"]
+    reservation[OUTCOME_UNKNOWN_KEY] = true if reservation.is_a?(Hash) && !reservation.frozen?
   end
 
   def release_audio_slot(reason)
