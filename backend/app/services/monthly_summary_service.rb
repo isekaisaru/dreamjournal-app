@@ -48,20 +48,23 @@ class MonthlySummaryService
       return { error: "AI分析サービスの設定が不足しています。時間をおいてもう一度お試しください。" }
     end
 
-    response = client.chat(parameters: {
-      model: ENV["OPENAI_CHAT_MODEL"].presence || "gpt-4o-mini",
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: prompt }
-      ],
-      temperature: 0.8,
-      max_tokens: 400,
-      response_format: { type: 'json_object' }
-    })
+    model = OpenAiModels.chat_model
+    response, duration_ms = OpenAiModels.timed do
+      client.chat(parameters: OpenAiModels.chat_parameters(
+        model: model,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: prompt }
+        ],
+        temperature: 0.8,
+        max_tokens: 400
+      ))
+    end
+    OpenAiModels.log_usage(feature: :monthly_summary, model: model, response: response, duration_ms: duration_ms)
 
-    content = response.dig('choices', 0, 'message', 'content')
+    content, empty_category = OpenAiModels.extract_chat_content(response)
     if content.nil?
-      AiErrorLog.error(feature: :monthly_summary, category: :empty_response)
+      AiErrorLog.error(feature: :monthly_summary, category: empty_category)
       return { error: 'AIからの応答が空でした。' }
     end
 
@@ -72,7 +75,7 @@ class MonthlySummaryService
     # e.message には壊れた応答の一部（夢の振り返り文）が入るので出さない
     AiErrorLog.error(feature: :monthly_summary, category: :invalid_json, error: e, response_length: content&.length)
     { error: 'AIからの応答が不正な形式でした。' }
-  rescue OpenAI::Error => e
+  rescue OpenAI::Error, Faraday::Error => e
     AiErrorLog.error(feature: :monthly_summary, category: :api_error, error: e)
     { error: 'AIサービスとの通信に失敗しました。' }
   rescue StandardError => e
