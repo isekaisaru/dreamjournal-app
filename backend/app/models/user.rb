@@ -130,14 +130,17 @@ class User < ApplicationRecord
     subscriptions.where(status: Subscription::ACTIVE_STATUSES).exists?
   end
 
+  # 月が変わっていたら、今月の分析回数を0に戻す。
+  # 「まだ戻していない」ことを条件にした1回の UPDATE にする。月の変わり目に2つの要求が
+  # 同時に来ても、0に戻すのは1回だけになり、先に数えた1回を消してしまうことがない。
   def reset_monthly_analysis_count_if_needed!(now = Time.current)
     current_month = now.beginning_of_month
     return if monthly_analysis_count_reset_at.present? && monthly_analysis_count_reset_at >= current_month
 
-    update!(
-      monthly_analysis_count: 0,
-      monthly_analysis_count_reset_at: current_month
-    )
+    User.where(id: id)
+        .where("monthly_analysis_count_reset_at IS NULL OR monthly_analysis_count_reset_at < ?", current_month)
+        .update_all(monthly_analysis_count: 0, monthly_analysis_count_reset_at: current_month, updated_at: Time.current)
+    reload
   end
 
   def increment_monthly_analysis_count!(now = Time.current)
