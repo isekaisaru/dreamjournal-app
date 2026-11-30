@@ -63,6 +63,21 @@ RSpec.describe "音声の利用枠（予約と返却）", type: :request do
     expect(dream.analysis_json["error"]).to eq(AnalyzeDreamJob::FAILURE_MESSAGES[:enqueue])
   end
 
+  it "夢の行を保存したあとで音声の保存が失敗しても（commit 後の例外）、枠を返す" do
+    allow_any_instance_of(Dream).to receive(:save).and_wrap_original do |original, *args|
+      original.call(*args)
+      raise IOError, "disk full"
+    end
+
+    expect {
+      post "/analyze_audio_dream", params: { file: audio_upload }, headers: auth_headers(user)
+    }.not_to change { AiUsageLog.where(user: user, feature: "audio_analysis").count }
+
+    expect(response).to have_http_status(:internal_server_error)
+    expect(user.dreams.order(:created_at).last.analysis_status).to eq("failed")
+    expect(enqueued_analyze_jobs).to be_empty
+  end
+
   it "音声ファイルが無ければ、枠を使わずに 400" do
     expect {
       post "/analyze_audio_dream", params: {}, headers: auth_headers(user)

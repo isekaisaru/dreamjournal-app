@@ -78,6 +78,8 @@ class AudioDreamsController < ApplicationController
       return
     end
 
+    enqueued = true
+
     # 4. 即座にレスポンスを返す
     render json: {
       id: dream.id,
@@ -85,7 +87,11 @@ class AudioDreamsController < ApplicationController
       status: "pending"
     }, status: :ok
   rescue StandardError => e
-    AudioUsageQuota.release!(reservation) if reservation && !dream&.persisted?
+    # ジョブを積むところまで進まなかったら（音声の保存が commit 後に失敗した場合も含む）、AI は呼んでいないので枠を返す
+    unless enqueued
+      AudioUsageQuota.release!(reservation) if reservation
+      dream.mark_failed!(AnalyzeDreamJob::FAILURE_MESSAGES[:enqueue]) if dream&.persisted?
+    end
     # message は保存しようとした値に触れうるので、クラス名だけを出す
     Rails.logger.error "AudioDreamsController#create error: #{e.class}"
     render json: { error: "処理中にエラーが発生しました。" }, status: :internal_server_error
