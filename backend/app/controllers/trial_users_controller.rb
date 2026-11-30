@@ -8,8 +8,9 @@ class TrialUsersController < ApplicationController
 
     ApplicationRecord.transaction do
       begin
+        # 識別子とパスワードはサーバーで発行する。リクエスト本文の trial_user は
+        # 古い画面との互換のために受け取っても、中身は使わない。
         result = AuthService.create_trial_user(
-          params[:trial_user],
           user_agent: request.user_agent, ip_address: request.remote_ip
         )
 

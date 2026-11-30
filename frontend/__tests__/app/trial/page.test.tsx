@@ -243,11 +243,11 @@ describe("TrialPage: 体験版の夢をDBへ保存する", () => {
     fireEvent.click(screen.getByRole("button", { name: /記録だけする/ }));
 
     await waitFor(() => {
-      expect(mockedPost).toHaveBeenCalledWith(
-        "/auth/trial_login",
-        expect.anything()
-      );
+      expect(mockedPost).toHaveBeenCalledWith("/auth/trial_login");
     });
+    // メール・パスワードは画面から送らない（サーバーがランダムに発行する）。
+    // 固定パスワードを送っていた頃の回帰を防ぐ。
+    expect(mockedPost.mock.calls[0]).toHaveLength(1);
     await waitFor(() => expect(mockedCreateDream).toHaveBeenCalled());
   });
 });
