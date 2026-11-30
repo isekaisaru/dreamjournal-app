@@ -124,6 +124,13 @@ RSpec.describe 'Authentication API', type: :request do
     context 'トライアルユーザーの場合' do
       let!(:trial_user) { create(:user, trial_user: true) }
 
+      it '古いトライアルのお知らせは、設定が無ければ nil（既定でオフ）' do
+        authenticated_get('/auth/me', trial_user)
+
+        expect(json_response['user']).to have_key('trial_migration_deadline')
+        expect(json_response['user']['trial_migration_deadline']).to be_nil
+      end
+
       it 'trial_user=true と各カウントを返す' do
         authenticated_get('/auth/me', trial_user)
 

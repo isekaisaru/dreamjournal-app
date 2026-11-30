@@ -83,7 +83,9 @@ class ApplicationController < ActionController::API
     ).merge(
       # カラムが nil の既存ユーザーでも frontend が確実に真偽値で判定できるようにする
       "trial_user" => user.trial_user?,
-      "email_verified" => user.email_verified?
+      "email_verified" => user.email_verified?,
+      # 古いトライアルへの「期限までに本登録すると夢が残る」お知らせ。対象外・設定なしは nil
+      "trial_migration_deadline" => TrialMigrationNotice.deadline_for(user)
     )
   end
 

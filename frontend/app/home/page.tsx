@@ -415,6 +415,7 @@ export default function HomePage() {
           <TrialBanner
             analysisCount={user.trial_analysis_count}
             audioCount={user.trial_audio_count}
+            migrationDeadline={user.trial_migration_deadline}
           />
         )}
         {/* メール未確認の本登録ユーザー向けバナー（トライアルはメール検証対象外） */}
