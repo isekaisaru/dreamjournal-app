@@ -99,4 +99,60 @@ RSpec.describe WebhooksController, 'subscription webhook concurrency' do
     expect(Subscription.find_by!(stripe_subscription_id: 'sub_conc_1').status).to eq('unpaid')
     expect(user.reload.premium).to be false
   end
+
+  # 別の接続が、同じ購読の札を持ったまま止まっている状態をつくる
+  def hold_subscription_lock
+    locked = Concurrent::CountDownLatch.new(1)
+    release = Concurrent::CountDownLatch.new(1)
+    thread = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.transaction do
+          described_class.new.send(:lock_subscription!, 'sub_conc_1')
+          locked.count_down
+          release.wait(10)
+        end
+      end
+    end
+    expect(locked.wait(5)).to be true
+    yield
+  ensure
+    release&.count_down
+    thread&.join
+  end
+
+  it '待ちが上限を超えたら 500 を返し、処理済みにしない（Stripe の再送でやり直す）' do
+    stub_const("#{described_class}::SUBSCRIPTION_LOCK_TIMEOUT", '200ms')
+    create(:subscription, user: user, stripe_subscription_id: 'sub_conc_1', stripe_customer_id: 'cus_conc_1', status: 'active')
+    Thread.current[:retrieve_impl] = -> { stripe_subscription('unpaid') }
+    allow(Stripe::Webhook).to receive(:construct_event).and_return(updated_event('evt_conc_a'))
+    original_secret = ENV['STRIPE_WEBHOOK_SECRET']
+    ENV['STRIPE_WEBHOOK_SECRET'] = 'whsec_test_secret'
+    original_mode = Rails.configuration.stripe[:mode]
+    Rails.configuration.stripe[:mode] = nil # テスト用の double は livemode を持たない
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    hold_subscription_lock do
+      post '/webhooks/stripe', params: '{}', headers: {
+        'Content-Type' => 'application/json', 'Stripe-Signature' => 't=1,v1=fake', 'HOST' => 'backend'
+      }
+    end
+    waited = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    expect(response).to have_http_status(:internal_server_error)
+    expect(waited).to be < 5
+    expect(Stripe::Subscription).not_to have_received(:retrieve)
+    expect(ProcessedWebhookEvent.exists?(stripe_event_id: 'evt_conc_a')).to be false
+    expect(Subscription.find_by!(stripe_subscription_id: 'sub_conc_1').status).to eq('active')
+  ensure
+    ENV['STRIPE_WEBHOOK_SECRET'] = original_secret
+    Rails.configuration.stripe[:mode] = original_mode
+    Thread.current[:retrieve_impl] = nil
+  end
+
+  it '札を取ったあとは lock_timeout を元に戻し、このあとの行ロックに影響させない' do
+    ActiveRecord::Base.transaction do
+      described_class.new.send(:lock_subscription!, 'sub_conc_1')
+      expect(ActiveRecord::Base.connection.select_value('SHOW lock_timeout')).to eq('0')
+    end
+  end
 end

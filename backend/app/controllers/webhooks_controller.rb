@@ -4,6 +4,9 @@ class WebhooksController < ApplicationController
   class InvalidCheckoutSessionPayloadError < StandardError; end
   class UnresolvedWebhookDataError < StandardError; end
 
+  # 同じ購読の処理を待つ上限（lock_subscription! を参照）
+  SUBSCRIPTION_LOCK_TIMEOUT = '5s'
+
   # Rails API モードでは CSRF保護はデフォルトで無効のため、
   # verify_authenticity_token のスキップは不要。
   # JWT認証のみスキップする（WebhookはStripeサーバーが叩くため）
@@ -350,11 +353,22 @@ class WebhooksController < ApplicationController
   # イベント ID 単位のロック（StripeWebhookEventProcessor）では、別イベント同士の
   # 「A が古い状態を取得 → B が新しい状態を保存 → A が古い状態で上書き」を防げないため。
   # pg_advisory_xact_lock は、StripeWebhookEventProcessor が開いたトランザクションの終わりで外れる。
+  #
+  # 待つのは SUBSCRIPTION_LOCK_TIMEOUT まで。先に持っている処理は Stripe と通信中のことがあり、
+  # Stripe が遅いと最長で数分（stripe-ruby の既定: 接続30秒・読み取り80秒・再試行2回）かかる。
+  # そのあいだ待つ側も Puma のスレッドと DB 接続を1つずつ使い続けるので、待ちは短く切り上げて
+  # 500 を返し、Stripe の再送（数分後）に任せる。処理済みの印は付かないので、再送で必ずやり直す。
   def lock_subscription!(stripe_subscription_id)
     lock_key = Digest::SHA256.digest("stripe_subscription:#{stripe_subscription_id}").unpack1('q>')
-    ApplicationRecord.connection.execute(
+    connection = ApplicationRecord.connection
+    connection.execute(
+      ApplicationRecord.sanitize_sql_array(['SET LOCAL lock_timeout = ?', SUBSCRIPTION_LOCK_TIMEOUT])
+    )
+    connection.execute(
       ApplicationRecord.sanitize_sql_array(['SELECT pg_advisory_xact_lock(?)', lock_key])
     )
+    # このあとの行ロック（with_lock）には影響させない
+    connection.execute('SET LOCAL lock_timeout = DEFAULT')
   end
 
   def extract_object_id(value)
