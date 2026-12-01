@@ -112,16 +112,33 @@ class AudioAnalysisService
     )
 
     content = response.dig("choices", 0, "message", "content")
-    parsed = JSON.parse(content) rescue nil
+    if content.nil?
+      AiErrorLog.error(feature: :audio_analysis, category: :empty_response)
+      raise AnalysisError, "分析結果の解析に失敗しました。"
+    end
 
-    raise AnalysisError, "分析結果の解析に失敗しました。" unless parsed.is_a?(Hash)
+    begin
+      parsed = JSON.parse(content)
+    rescue JSON::ParserError => e
+      # e.message には壊れた応答（書き起こしの言い換え）が入るので出さない
+      AiErrorLog.error(feature: :audio_analysis, category: :invalid_json, error: e, response_length: content.length)
+      # cause: nil にしないと、本文の一部を message に持つ ParserError が cause として残り、
+      # ジョブが投げ直したときに Sentry の例外の連なりへ送られる
+      raise AnalysisError, "分析結果の解析に失敗しました。", cause: nil
+    end
+
+    unless parsed.is_a?(Hash)
+      AiErrorLog.error(feature: :audio_analysis, category: :unexpected_shape, response_length: content.length)
+      raise AnalysisError, "分析結果の解析に失敗しました。"
+    end
 
     {
       analysis: parsed["analysis"].to_s,
       emotion_tags: Array(parsed["emotion_tags"])
     }
   rescue OpenAI::Error => e
-    Rails.logger.error e.message
-    raise AnalysisError, "AIとの通信に失敗しました。"
+    AiErrorLog.error(feature: :audio_analysis, category: :api_error, error: e)
+    # OpenAI::Error の message にも応答が入りうるので、cause に残さない
+    raise AnalysisError, "AIとの通信に失敗しました。", cause: nil
   end
 end

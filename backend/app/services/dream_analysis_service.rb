@@ -32,14 +32,21 @@ class DreamAnalysisService
       content = response.dig("choices", 0, "message", "content")
 
       if content.nil?
-        Rails.logger.error "OpenAI API returned nil content. Response: #{response.to_json}"
+        # 応答全体（to_json）には分析文が入りうるので出さない
+        AiErrorLog.error(feature: :dream_analysis, category: :empty_response)
         return { error: "AIからの応答が空でした。APIキーを確認してください。" }
       end
 
-      parsed = JSON.parse(content)
+      begin
+        parsed = JSON.parse(content)
+      rescue JSON::ParserError => e
+        # e.message には壊れた応答の一部（分析文）が入るので出さない。長さだけ残す
+        AiErrorLog.error(feature: :dream_analysis, category: :invalid_json, error: e, response_length: content.length)
+        return { error: "AIからの応答が不正な形式でした。" }
+      end
 
       unless parsed.is_a?(Hash)
-        Rails.logger.error "AI analysis result is not a hash: #{parsed.inspect}"
+        AiErrorLog.error(feature: :dream_analysis, category: :unexpected_shape, response_length: content.length)
         return { error: "AIによる分析結果の解析に失敗しました。" }
       end
 
@@ -48,14 +55,12 @@ class DreamAnalysisService
         emotion_tags: parsed["emotion_tags"].is_a?(Array) ? parsed["emotion_tags"].map(&:to_s) : []
       }
 
-    rescue JSON::ParserError => e
-      Rails.logger.error "JSON parsing failed: #{e.message}"
-      { error: "AIからの応答が不正な形式でした。" }
     rescue OpenAI::Error => e
-      Rails.logger.error "OpenAI API error: #{e.class} - #{e.message}"
+      AiErrorLog.error(feature: :dream_analysis, category: :api_error, error: e)
       { error: "AIサービスとの通信に失敗しました。" }
     rescue StandardError => e
-      Rails.logger.error "Unexpected error in DreamAnalysisService: #{e.class} - #{e.message}\n#{e.backtrace.join("\n")}"
+      # message は入力や応答を含みうるので、例外クラスだけを残す
+      AiErrorLog.error(feature: :dream_analysis, category: :unexpected_error, error: e)
       { error: "分析中に予期せぬエラーが発生しました。" }
     end
   end
