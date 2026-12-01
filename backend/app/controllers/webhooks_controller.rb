@@ -90,6 +90,8 @@ class WebhooksController < ApplicationController
       mark_checkout_attempt_completed!(session)
     when 'invoice.payment_succeeded'
       handle_invoice_payment_succeeded(event.data.object, event.id)
+    when 'customer.subscription.updated'
+      handle_subscription_updated(event.data.object, event.id)
     when 'customer.subscription.deleted'
       handle_subscription_deleted(event.data.object, event.id)
     else
@@ -186,6 +188,37 @@ class WebhooksController < ApplicationController
       stripe_subscription_id: stripe_subscription_id
     )
     Rails.logger.info("[Webhook] 月次請求成功 user_id=#{user.id} sub_id=#{stripe_subscription_id}")
+  end
+
+  # 支払い失敗が続いた（unpaid）、一時停止（paused）など、削除を伴わない状態の変化を同期する。
+  # これが無いと、unpaid になっても premium が true のまま残る。
+  # イベントは順不同で届くため、イベント本文ではなく Stripe の最新状態を取り直して保存する。
+  # まだ行が無い購読（Checkout 完了前の作成・更新）は、checkout.session.completed が最新状態で作るので、ここでは何もしない。
+  def handle_subscription_updated(subscription_object, event_id)
+    stripe_subscription_id = extract_object_id(subscription_object)
+    raise InvalidCheckoutSessionPayloadError, 'Stripe subscription update is missing subscription id' if stripe_subscription_id.blank?
+
+    unless Subscription.exists?(stripe_subscription_id: stripe_subscription_id)
+      PaymentsObservability.log(
+        event: 'webhook.subscription.updated_unknown',
+        stripe_event_id: event_id,
+        stripe_subscription_id: stripe_subscription_id
+      )
+      return
+    end
+
+    latest_subscription = Stripe::Subscription.retrieve(stripe_subscription_id)
+    subscription, user = sync_subscription!(latest_subscription)
+
+    PaymentsObservability.increment('webhook.subscription.updated', user_id: user.id)
+    PaymentsObservability.log(
+      event: 'webhook.subscription.updated',
+      user_id: user.id,
+      stripe_event_id: event_id,
+      stripe_subscription_id: stripe_subscription_id,
+      subscription_status: subscription.status
+    )
+    Rails.logger.info("[Webhook] サブスク更新 user_id=#{user.id} sub_id=#{stripe_subscription_id} status=#{subscription.status}")
   end
 
   def handle_subscription_deleted(subscription_object, event_id)
