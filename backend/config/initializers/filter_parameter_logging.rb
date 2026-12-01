@@ -19,5 +19,11 @@ Rails.application.config.filter_parameters += [
   # URL のクエリ文字列は、Started の行（started_request_log_without_query.rb）と
   # 構造化ログ（structured_logging.rb）でまるごと出さない。filtered_path は
   # `;` やエンコードしたキー（q%75ery=...）で伏せきれないため。
-  :query
+  :query,
+  # AI の分析結果（夢の本文を言い換えた分析文・感情タグ）と音声の書き起こし。
+  # DreamForm は保存時に analysis_json を送るので、POST/PATCH /dreams の
+  # Parameters の行に分析文がそのまま出ていた（PR-C）。
+  # 部分一致なので analysis_json 以下は値ごと [FILTERED] になる。
+  # analysis_status / analysis_tone は中身でないので伏せない（:analysis にしない）。
+  :analysis_json, :transcript
 ]
