@@ -43,3 +43,16 @@ describe("認証ゲート登録: /profiles", () => {
     expect(matcherSource).toContain('"/profiles/:path*"');
   });
 });
+
+describe("認証確認の対象: /trial", () => {
+  // 体験中の人が再読み込みしたとき、最初の描画を「確認中」から始めるため。
+  // 外すと、保存済みの夢が画面に出なくなる（e2e/trial-flow.spec.ts の回帰テスト）。
+  it("AuthContext.AUTH_VERIFY_PATH_PREFIXES に /trial が含まれる", () => {
+    expect(AUTH_VERIFY_PATH_PREFIXES).toContain("/trial");
+  });
+
+  it("/trial は公開ページのままで、保護ページにも検索除外にも入れない", () => {
+    expect(PROTECTED_PAGE_PREFIXES).not.toContain("/trial");
+    expect(NON_INDEXABLE_PATH_PREFIXES).not.toContain("/trial");
+  });
+});
