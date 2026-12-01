@@ -352,7 +352,9 @@ class WebhooksController < ApplicationController
   # pg_advisory_xact_lock は、StripeWebhookEventProcessor が開いたトランザクションの終わりで外れる。
   def lock_subscription!(stripe_subscription_id)
     lock_key = Digest::SHA256.digest("stripe_subscription:#{stripe_subscription_id}").unpack1('q>')
-    ApplicationRecord.connection.execute("SELECT pg_advisory_xact_lock(#{lock_key})")
+    ApplicationRecord.connection.execute(
+      ApplicationRecord.sanitize_sql_array(['SELECT pg_advisory_xact_lock(?)', lock_key])
+    )
   end
 
   def extract_object_id(value)
