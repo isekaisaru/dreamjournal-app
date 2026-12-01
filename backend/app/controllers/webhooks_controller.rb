@@ -1,3 +1,5 @@
+require "digest"
+
 class WebhooksController < ApplicationController
   class InvalidCheckoutSessionPayloadError < StandardError; end
   class UnresolvedWebhookDataError < StandardError; end
@@ -151,6 +153,7 @@ class WebhooksController < ApplicationController
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription checkout is missing subscription id' if stripe_subscription_id.blank?
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription checkout is missing customer id' if stripe_customer_id.blank?
 
+    lock_subscription!(stripe_subscription_id)
     latest_subscription = Stripe::Subscription.retrieve(stripe_subscription_id)
     subscription, user = sync_subscription!(
       latest_subscription,
@@ -173,6 +176,7 @@ class WebhooksController < ApplicationController
     stripe_customer_id = extract_object_id(invoice.customer)
     raise InvalidCheckoutSessionPayloadError, 'Stripe invoice is missing subscription id' if stripe_subscription_id.blank?
 
+    lock_subscription!(stripe_subscription_id)
     latest_subscription = Stripe::Subscription.retrieve(stripe_subscription_id)
     subscription, user = sync_subscription!(
       latest_subscription,
@@ -198,6 +202,8 @@ class WebhooksController < ApplicationController
     stripe_subscription_id = extract_object_id(subscription_object)
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription update is missing subscription id' if stripe_subscription_id.blank?
 
+    # 初回同期（checkout.session.completed）が Stripe から取得して保存し終えるまで待ってから、行の有無を見る
+    lock_subscription!(stripe_subscription_id)
     unless Subscription.exists?(stripe_subscription_id: stripe_subscription_id)
       PaymentsObservability.log(
         event: 'webhook.subscription.updated_unknown',
@@ -225,6 +231,7 @@ class WebhooksController < ApplicationController
     stripe_subscription_id = extract_object_id(subscription_object)
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription deletion is missing subscription id' if stripe_subscription_id.blank?
 
+    lock_subscription!(stripe_subscription_id)
     subscription, user = sync_subscription!(subscription_object)
 
     PaymentsObservability.increment('webhook.subscription.deleted', user_id: user.id)
@@ -337,6 +344,15 @@ class WebhooksController < ApplicationController
     end
 
     session.customer_email if session.respond_to?(:customer_email)
+  end
+
+  # 同じ購読に対する Webhook 処理を、Stripe から最新状態を取得する前から保存のコミットまで直列化する。
+  # イベント ID 単位のロック（StripeWebhookEventProcessor）では、別イベント同士の
+  # 「A が古い状態を取得 → B が新しい状態を保存 → A が古い状態で上書き」を防げないため。
+  # pg_advisory_xact_lock は、StripeWebhookEventProcessor が開いたトランザクションの終わりで外れる。
+  def lock_subscription!(stripe_subscription_id)
+    lock_key = Digest::SHA256.digest("stripe_subscription:#{stripe_subscription_id}").unpack1('q>')
+    ApplicationRecord.connection.execute("SELECT pg_advisory_xact_lock(#{lock_key})")
   end
 
   def extract_object_id(value)
