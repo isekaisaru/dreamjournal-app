@@ -280,9 +280,9 @@ test.describe("トライアルページ：お試し体験フロー", () => {
 
 // 本番QA（2026-12-02）で見つかった不具合の回帰テスト。
 // 「記録だけする」で保存した夢が、同じブラウザで再読み込みすると画面から消えていた
-// （サーバーには残っていた）。/trial が認証確認の対象パスに入っておらず、
-// 最初の描画で authStatus が "unauthenticated" から始まるため、ページが
-// 「未ログインなので既存の夢は読まない」と早合点していたのが原因。
+// （サーバーには残っていた）。/trial は認証確認の対象パスではないので、最初の描画で
+// authStatus が "unauthenticated" から始まる。ページがそれを見て
+// 「未ログインなので既存の夢は読まない」と確定してしまっていたのが原因。
 // 上の describe とは違い、ここでは「trial_login のあとはログイン済み」という
 // サーバーの状態を、route のモックの中で持たせる。
 test.describe("トライアルページ：再読み込み後も保存した夢が残る", () => {
@@ -306,12 +306,20 @@ test.describe("トライアルページ：再読み込み後も保存した夢�
 
   const setupStatefulTrialMocks = async (
     page: import("@playwright/test").Page,
-    options: { verifyDelayMs?: number; sessionExpired?: boolean } = {}
+    options: {
+      verifyDelayMs?: number;
+      sessionExpired?: boolean;
+      verifyStatus?: number;
+      loggedIn?: boolean;
+      dreams?: MockDream[];
+    } = {}
   ) => {
     const state = {
-      loggedIn: false,
-      dreams: [] as MockDream[],
+      loggedIn: options.loggedIn ?? false,
+      dreams: options.dreams ?? ([] as MockDream[]),
       verifyCalls: 0,
+      refreshCalls: 0,
+      trialLoginCalls: 0,
       dreamListCalls: 0,
     };
 
@@ -319,6 +327,14 @@ test.describe("トライアルページ：再読み込み後も保存した夢�
       state.verifyCalls += 1;
       if (options.verifyDelayMs) {
         await new Promise((r) => setTimeout(r, options.verifyDelayMs));
+      }
+      if (options.verifyStatus) {
+        await route.fulfill({
+          status: options.verifyStatus,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Service Unavailable" }),
+        });
+        return;
       }
       if (state.loggedIn && !options.sessionExpired) {
         await route.fulfill({
@@ -336,6 +352,7 @@ test.describe("トライアルページ：再読み込み後も保存した夢�
     });
 
     await page.route("**/auth/refresh", async (route) => {
+      state.refreshCalls += 1;
       await route.fulfill({
         status: 401,
         contentType: "application/json",
@@ -344,6 +361,7 @@ test.describe("トライアルページ：再読み込み後も保存した夢�
     });
 
     await page.route("**/auth/trial_login", async (route) => {
+      state.trialLoginCalls += 1;
       state.loggedIn = true;
       await route.fulfill({
         status: 201,
@@ -444,7 +462,9 @@ test.describe("トライアルページ：再読み込み後も保存した夢�
     expect(state.dreamListCalls).toBe(0);
   });
 
-  test("初めての訪問では、夢の一覧を取りに行かない", async ({ page }) => {
+  test("初めての訪問では、認証の確認も夢の一覧も取りに行かない", async ({
+    page,
+  }) => {
     const state = await setupStatefulTrialMocks(page);
 
     await page.goto("/trial");
@@ -455,6 +475,64 @@ test.describe("トライアルページ：再読み込み後も保存した夢�
     await expect(
       page.getByRole("button", { name: "記録だけする（分析なし）" })
     ).toBeEnabled();
+    // 初回訪問で verify / refresh を増やさない（PR #645 の Codex P1）
+    expect(state.verifyCalls).toBe(0);
+    expect(state.refreshCalls).toBe(0);
     expect(state.dreamListCalls).toBe(0);
+  });
+
+  test("backend が 503 を返していても、初めての訪問者はボタンを押せる", async ({
+    page,
+  }) => {
+    const state = await setupStatefulTrialMocks(page, { verifyStatus: 503 });
+
+    await page.goto("/trial");
+    await page.locator("#description").fill("起動待ちのあいだの夢");
+
+    const saveButton = page.getByRole("button", {
+      name: "記録だけする（分析なし）",
+    });
+    await expect(saveButton).toBeEnabled();
+
+    // 押すと verify が 503 になるので、保存はせずにエラー文を出す（黙って止まらない）
+    await saveButton.click();
+    await expect(
+      page.getByText("ログインじょうたいの かくにんに しっぱい したよ。もういちど ためしてね。")
+    ).toBeVisible();
+    expect(state.trialLoginCalls).toBe(0);
+    expect(state.dreams).toHaveLength(0);
+  });
+
+  test("ログインの手がかりが消えていても、Cookie が生きていれば既存の夢を引き継いで追加できる", async ({
+    page,
+  }) => {
+    // localStorage の手がかりは無いが、Cookie のセッションは生きている状態
+    const state = await setupStatefulTrialMocks(page, {
+      loggedIn: true,
+      dreams: [
+        {
+          id: 1,
+          title: "前に保存した夢",
+          content: "まえの夢",
+          created_at: new Date().toISOString(),
+          analysis_json: null,
+          analysis_status: null,
+          emotions: [],
+        },
+      ],
+    });
+
+    await page.goto("/trial");
+    await expect(page.getByText("記録した夢 (0/7)")).toBeVisible();
+
+    await page.locator("#title").fill("新しい夢");
+    await page.locator("#description").fill("あたらしい夢");
+    await page.getByRole("button", { name: "記録だけする（分析なし）" }).click();
+
+    // 新しいトライアルは作らず、既存の夢のあとに新しい夢が足される
+    await expect(page.getByText("記録した夢 (2/7)")).toBeVisible();
+    await expect(page.getByText("前に保存した夢")).toBeVisible();
+    await expect(page.getByText("新しい夢", { exact: true })).toBeVisible();
+    expect(state.trialLoginCalls).toBe(0);
   });
 });

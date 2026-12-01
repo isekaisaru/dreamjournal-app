@@ -38,11 +38,6 @@ export const AUTH_VERIFY_PATH_PREFIXES = [
   "/subscription",
   "/register",
   "/room",
-  // /trial は未ログインでも使える公開ページだが、体験中の人が再読み込みしたときに
-  // 最初から「確認中」で始めないと、ページが「未ログイン」と早合点して
-  // 保存済みの夢を読み込まない（2026-12-02 本番QAで発見）。
-  // 保護ページ（PROTECTED_PAGE_PREFIXES）には入れない。
-  "/trial",
 ];
 
 function hasAuthHint(): boolean {
