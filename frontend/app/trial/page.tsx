@@ -300,6 +300,22 @@ export default function TrialPage() {
     }
   };
 
+  // 「残りAI分析: N回」を、サーバーが数えている使用回数（trial_analysis_count）に合わせる。
+  // analysisCount はページの中だけの数で、再読み込みすると0から始まっていた。
+  // そのため、2回使った人が再読み込みすると「3回」と出て、次の分析で急に上限の案内が出ていた
+  // （上限そのものはサーバーが正しく守っている）。
+  // 大きい方を採るので、このページで分析した直後に user が古いままでも、数が戻ったり二重に数えたりしない。
+  // 対象は、上限がかかるトライアル（trial_user かつ非premium）だけ。本登録ユーザーの表示は変えない。
+  const serverTrialAnalysisCount =
+    user?.trial_user && !user?.premium ? (user.trial_analysis_count ?? 0) : 0;
+  useEffect(() => {
+    if (serverTrialAnalysisCount <= 0) return;
+    setAnalysisCount((prev) => Math.max(prev, serverTrialAnalysisCount));
+    if (serverTrialAnalysisCount >= MAX_TRIAL_ANALYSES) {
+      setAnalysisLimitReached(true);
+    }
+  }, [serverTrialAnalysisCount]);
+
   return (
     <div className="max-w-2xl mx-auto p-4 sm:p-6">
       {/* ヘッダー */}
