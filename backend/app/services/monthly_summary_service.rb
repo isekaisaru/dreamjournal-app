@@ -60,19 +60,23 @@ class MonthlySummaryService
     })
 
     content = response.dig('choices', 0, 'message', 'content')
-    return { error: 'AIからの応答が空でした。' } if content.nil?
+    if content.nil?
+      AiErrorLog.error(feature: :monthly_summary, category: :empty_response)
+      return { error: 'AIからの応答が空でした。' }
+    end
 
     parsed = JSON.parse(content)
     { summary: parsed['summary'].to_s.presence || '分析結果を取得できませんでした。' }
 
   rescue JSON::ParserError => e
-    Rails.logger.error "MonthlySummaryService JSON error: #{e.message}"
+    # e.message には壊れた応答の一部（夢の振り返り文）が入るので出さない
+    AiErrorLog.error(feature: :monthly_summary, category: :invalid_json, error: e, response_length: content&.length)
     { error: 'AIからの応答が不正な形式でした。' }
   rescue OpenAI::Error => e
-    Rails.logger.error "MonthlySummaryService OpenAI error: #{e.message}"
+    AiErrorLog.error(feature: :monthly_summary, category: :api_error, error: e)
     { error: 'AIサービスとの通信に失敗しました。' }
   rescue StandardError => e
-    Rails.logger.error "MonthlySummaryService error: #{e.class} - #{e.message}"
+    AiErrorLog.error(feature: :monthly_summary, category: :unexpected_error, error: e)
     { error: '月次サマリーの生成中にエラーが発生しました。' }
   end
 end
