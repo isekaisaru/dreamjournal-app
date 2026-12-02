@@ -63,6 +63,8 @@ const makeAuthValue = (): AuthValue =>
     }) as AuthValue["login"],
     logout: jest.fn(),
     deleteUser: jest.fn(),
+    authUnavailable: false,
+    retryAuth: jest.fn(),
     error: null,
   }) as AuthValue;
 
