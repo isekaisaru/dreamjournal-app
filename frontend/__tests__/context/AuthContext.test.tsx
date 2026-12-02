@@ -72,6 +72,8 @@ type CapturedContext = {
   error: string | null;
   logout: () => Promise<void>;
   deleteUser: () => Promise<void>;
+  authUnavailable: boolean;
+  retryAuth: () => void;
 };
 const captured: CapturedContext = {
   authStatus: "",
@@ -80,6 +82,8 @@ const captured: CapturedContext = {
   error: null,
   logout: async () => {},
   deleteUser: async () => {},
+  authUnavailable: false,
+  retryAuth: () => {},
 };
 
 function ContextReader() {
@@ -90,6 +94,8 @@ function ContextReader() {
   captured.error = ctx.error;
   captured.logout = ctx.logout;
   captured.deleteUser = ctx.deleteUser;
+  captured.authUnavailable = ctx.authUnavailable;
+  captured.retryAuth = ctx.retryAuth;
   return null;
 }
 
@@ -407,11 +413,141 @@ describe("リトライ上限 (3回) 到達後", () => {
     expect(captured.authStatus).not.toBe("unauthenticated");
   });
 
-  it("再読み込みを促すエラーメッセージが入る", async () => {
+  it("もう一度試すよう促すエラーメッセージが入る", async () => {
     await exhaustRetries();
     expect(captured.error).toBe(
-      "サーバーへの接続に失敗しました。ページを再読み込みしてください。"
+      "サーバーへの接続に失敗しました。少し待ってから、もう一度試してください。"
     );
+  });
+
+  it("authUnavailable が true になり、authStatus は checking のまま", async () => {
+    await exhaustRetries();
+    expect(captured.authUnavailable).toBe(true);
+    expect(captured.authStatus).toBe("checking");
+  });
+
+  it("上限前（再試行中）は authUnavailable は false", async () => {
+    localStorage.setItem(AUTH_HINT_KEY, "1");
+    mockedGet.mockRejectedValue(makeApiError(503));
+    renderWithProvider();
+    await act(async () => {});
+    expect(captured.authUnavailable).toBe(false);
+  });
+
+  it("retryAuth: バックエンドが戻っていれば authenticated になり、authHint は残る", async () => {
+    await exhaustRetries();
+    expect(mockedGet).toHaveBeenCalledTimes(4);
+
+    mockedGet.mockResolvedValue({ user: { id: 7, username: "dreamer" } } as never);
+    await act(async () => {
+      captured.retryAuth();
+    });
+    await act(async () => {});
+
+    expect(mockedGet).toHaveBeenCalledTimes(5);
+    expect(captured.authStatus).toBe("authenticated");
+    expect(captured.userId).toBe("7");
+    expect(captured.authUnavailable).toBe(false);
+    expect(captured.error).toBeNull();
+    expect(localStorage.getItem(AUTH_HINT_KEY)).toBe("1");
+  });
+
+  it("retryAuth: まだ落ちていれば、また最大3回だけ再試行して止まる", async () => {
+    await exhaustRetries();
+
+    await act(async () => {
+      captured.retryAuth();
+    });
+    await act(async () => {});
+    expect(captured.authUnavailable).toBe(false);
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        jest.advanceTimersByTime(6100);
+      });
+      await act(async () => {});
+    }
+    // 1回目の4回 + やり直しの4回
+    expect(mockedGet).toHaveBeenCalledTimes(8);
+    expect(captured.authUnavailable).toBe(true);
+    expect(captured.authStatus).toBe("checking");
+    expect(localStorage.getItem(AUTH_HINT_KEY)).toBe("1");
+
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+    });
+    await act(async () => {});
+    expect(mockedGet).toHaveBeenCalledTimes(8);
+  });
+
+  it("retryAuth を続けて呼んでも verify は1回だけ", async () => {
+    await exhaustRetries();
+    mockedGet.mockReturnValue(new Promise(() => {}) as never);
+
+    await act(async () => {
+      captured.retryAuth();
+      captured.retryAuth();
+      captured.retryAuth();
+    });
+    await act(async () => {});
+
+    expect(mockedGet).toHaveBeenCalledTimes(5);
+  });
+
+  it("online イベントで1回だけやり直す", async () => {
+    await exhaustRetries();
+    mockedGet.mockResolvedValue({ user: { id: 7, username: "dreamer" } } as never);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
+    await act(async () => {});
+
+    expect(mockedGet).toHaveBeenCalledTimes(5);
+    expect(captured.authStatus).toBe("authenticated");
+  });
+
+  it("タブに戻ったとき（visibilitychange → visible）に1回だけやり直す", async () => {
+    await exhaustRetries();
+    mockedGet.mockResolvedValue({ user: { id: 7, username: "dreamer" } } as never);
+
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {});
+
+    expect(mockedGet).toHaveBeenCalledTimes(5);
+    expect(captured.authStatus).toBe("authenticated");
+  });
+});
+
+describe("上限に達していないときの retryAuth・自動再開", () => {
+  it("ログイン済みなら retryAuth も online も verify を増やさない", async () => {
+    localStorage.setItem(AUTH_HINT_KEY, "1");
+    mockedGet.mockResolvedValue({ user: { id: 7, username: "dreamer" } } as never);
+    renderWithProvider();
+    await waitFor(() => expect(captured.authStatus).toBe("authenticated"));
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      captured.retryAuth();
+      window.dispatchEvent(new Event("online"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {});
+
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("未ログイン（手がかりなし・公開ページ）なら verify を呼ばない", async () => {
+    mockedUsePathname.mockReturnValue("/trial");
+    renderWithProvider();
+    await act(async () => {
+      captured.retryAuth();
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(mockedGet).not.toHaveBeenCalled();
+    expect(captured.authStatus).toBe("unauthenticated");
   });
 });
 
