@@ -175,6 +175,17 @@ export async function apiFetch<T>(
     if (refreshRes.ok) {
       // 新しいアクセストークンが Cookie にセットされたので元のリクエストをリトライ
       response = await fetchWithTimeout(url, finalOptions, TIMEOUT_MS, endpoint);
+    } else if (refreshRes.status >= 500) {
+      // refresh がサーバー側の障害（Render の起動待ち・502/503/504・500）で失敗したときは、
+      // 元の 401 を返さない。401 のままだと「セッションが切れた」と区別できず、
+      // AuthContext がログアウト扱いにし、/trial では verifyAuth() が null を返して
+      // 新しい体験用アカウントを作り、前の夢がこのブラウザから見えなくなってしまう。
+      // refresh の状態コードで失敗させ、一時障害として扱えるようにする。
+      const error = new ApiError(
+        `API request to /auth/refresh failed with status ${refreshRes.status}.`
+      );
+      error.status = refreshRes.status;
+      throw error;
     }
   }
 
