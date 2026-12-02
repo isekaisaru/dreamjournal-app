@@ -4,6 +4,7 @@ import React, {
   createContext,
   useContext,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -24,10 +25,21 @@ type AuthContextType = {
   logout: () => Promise<void>;
   deleteUser: () => Promise<void>;
   error: string | null;
+  /**
+   * 認証確認が一時障害（502/503/504/通信エラー）で再試行の上限に達したら true。
+   * このとき authStatus は "checking" のまま（セッションを消さないため）。
+   */
+  authUnavailable: boolean;
+  /** authUnavailable のときだけ、認証確認を最初からやり直す。それ以外は何もしない */
+  retryAuth: () => void;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const AUTH_HINT_KEY = "dreamjournal_auth_hint";
+export const AUTH_RETRY_LIMIT = 3;
+export const AUTH_RETRY_DELAY_MS = 6_000;
+export const AUTH_UNAVAILABLE_MESSAGE =
+  "サーバーへの接続に失敗しました。少し待ってから、もう一度試してください。";
 export const AUTH_VERIFY_PATH_PREFIXES = [
   "/home",
   "/dream",
@@ -74,6 +86,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [authUnavailable, setAuthUnavailable] = useState(false);
+  // retryAuth() で増やし、下の認証チェックを pathname が同じままやり直す
+  const [verifyAttempt, setVerifyAttempt] = useState(0);
+  // 同じタイミングで retryAuth が何度呼ばれても（連打・online と focus の同時発火）
+  // やり直しは1回だけにするための、描画を待たない印
+  const authUnavailableRef = useRef(false);
 
   // isLoggedInは後方互換性のために残す
   const isLoggedIn = authStatus === "authenticated";
@@ -88,6 +106,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   useLayoutEffect(() => {
     let mounted = true;
     retryCountRef.current = 0;
+    authUnavailableRef.current = false;
+    setAuthUnavailable(false);
 
     const shouldVerify = hasAuthHint() || shouldVerifyPath(pathname);
 
@@ -139,15 +159,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
         // 502 / 503 / 504 / network error = Render 起動待ちや一時障害
         // authHint・user・authStatus を即クリアせず、最大3回リトライする
-        if (retryCountRef.current < 3) {
+        if (retryCountRef.current < AUTH_RETRY_LIMIT) {
           retryCountRef.current += 1;
           setError("サーバーを起動しています。しばらくお待ちください。");
           retryTimeoutRef.current = setTimeout(() => {
             if (mounted) verifyToken();
-          }, 6_000);
+          }, AUTH_RETRY_DELAY_MS);
         } else {
-          // リトライ上限に達しても authHint は消さず unauthenticated にしない
-          setError("サーバーへの接続に失敗しました。ページを再読み込みしてください。");
+          // リトライ上限に達しても authHint は消さず unauthenticated にしない。
+          // authStatus は "checking" のままにして、各ページの「確認中は何もしない」
+          // 守り（/trial で新しい体験アカウントを作らない等）をそのまま効かせる。
+          // 代わりに authUnavailable を立て、画面に「もう一度試す」を出す。
+          authUnavailableRef.current = true;
+          setAuthUnavailable(true);
+          setError(AUTH_UNAVAILABLE_MESSAGE);
         }
       }
     };
@@ -161,12 +186,44 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         retryTimeoutRef.current = null;
       }
     };
-  }, [pathname]);
+  }, [pathname, verifyAttempt]);
+
+  // ---------------------------
+  // retryAuth（「もう一度試す」・自動再開）
+  // ---------------------------
+  const retryAuth = useCallback(() => {
+    // 上限に達していないとき（確認中・ログイン済み・未ログイン）は何もしない。
+    // 余計な verify を増やさず、確認中の再試行と重ならないようにする。
+    if (!authUnavailableRef.current) return;
+    authUnavailableRef.current = false;
+    setAuthUnavailable(false);
+    setError("サーバーを起動しています。しばらくお待ちください。");
+    setVerifyAttempt((n) => n + 1);
+  }, []);
+
+  // 上限に達しているときだけ、通信が戻ったとき・タブに戻ったときに1回やり直す。
+  // 定期的なポーリングはしない（バックエンドが落ちている間の通信を増やさない）。
+  useEffect(() => {
+    if (!authUnavailable) return;
+    const handleOnline = () => retryAuth();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") retryAuth();
+    };
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [authUnavailable, retryAuth]);
 
   // ---------------------------
   // login
   // ---------------------------
   const login = useCallback((userData: User) => {
+    authUnavailableRef.current = false;
+    setAuthUnavailable(false);
+    setError(null);
     setAuthHint(true);
     setUser(userData);
     setUserId(userData.id);
@@ -182,6 +239,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch (error) {
       console.error("Logout API failed:", error);
     } finally {
+      authUnavailableRef.current = false;
+      setAuthUnavailable(false);
       setAuthHint(false);
       setAuthStatus("unauthenticated");
       setUser(null);
@@ -226,6 +285,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         logout,
         deleteUser,
         error,
+        authUnavailable,
+        retryAuth,
       }}
     >
       {children}

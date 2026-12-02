@@ -1,4 +1,4 @@
-import { apiFetch, clientLogin } from "../../lib/apiClient";
+import { apiFetch, clientLogin, verifyAuth } from "../../lib/apiClient";
 
 // fetch と同じ引数の型。mock.calls[n][0]（呼び出した URL）を型の上でも読めるようにする
 type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -137,6 +137,61 @@ describe("apiFetch timeout policy", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toContain("/auth/refresh");
+  });
+
+  // refresh がサーバー障害で失敗したときに 401 を返すと、AuthContext はログアウト扱いにし、
+  // /trial では新しい体験用アカウントを作ってしまう。refresh の状態コードで失敗させる。
+  it.each([500, 502, 503, 504])(
+    "fails with the refresh status (not 401) when refresh returns %s",
+    async (refreshStatus) => {
+      const fetchMock = jest
+        .fn<FetchFn>()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 401,
+          text: jest.fn<() => Promise<string>>().mockResolvedValue(""),
+        } as unknown as Response)
+        .mockResolvedValueOnce({
+          ok: false,
+          status: refreshStatus,
+          text: jest.fn<() => Promise<string>>().mockResolvedValue(""),
+        } as unknown as Response);
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      await expect(apiFetch("/auth/verify")).rejects.toMatchObject({
+        status: refreshStatus,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it("verifyAuth throws (instead of returning null) when refresh returns 503", async () => {
+    global.fetch = jest
+      .fn<FetchFn>()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        text: jest.fn<() => Promise<string>>().mockResolvedValue(""),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: jest.fn<() => Promise<string>>().mockResolvedValue(""),
+      } as unknown as Response) as unknown as typeof fetch;
+
+    await expect(verifyAuth()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("verifyAuth still returns null when refresh returns 401 (session really expired)", async () => {
+    global.fetch = jest
+      .fn<FetchFn>()
+      .mockResolvedValue({
+        ok: false,
+        status: 401,
+        text: jest.fn<() => Promise<string>>().mockResolvedValue(""),
+      } as unknown as Response) as unknown as typeof fetch;
+
+    await expect(verifyAuth()).resolves.toBeNull();
   });
 });
 
