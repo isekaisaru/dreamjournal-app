@@ -91,7 +91,16 @@ export default function TrialPage() {
     if (isAuthChecking) return;
     if (existingDreamsFetchStateRef.current !== "idle") return;
 
-    if (authStatus !== "authenticated" || !user?.trial_user || user?.premium) {
+    // 未ログインに見えても、ここでは "done" にしない。
+    // /trial は認証確認の対象パスではないため、再読み込み直後の最初の描画では
+    // authStatus が "unauthenticated" から始まり、そのあと "checking" →
+    // "authenticated" と変わる。最初の "unauthenticated" で "done" にすると、
+    // 体験中の人が再読み込みしたときに保存済みの夢を読み込まなくなる
+    // （2026-12-02 本番QAで発見）。このページで体験を始めたときは、
+    // ensureTrialSession が先に "done" にするので、読み込みと競合しない。
+    if (authStatus !== "authenticated") return;
+
+    if (!user?.trial_user || user?.premium) {
       existingDreamsFetchStateRef.current = "done";
       return;
     }
@@ -143,7 +152,23 @@ export default function TrialPage() {
       return false;
     }
 
+    // このあと authStatus が "authenticated" に変わっても、useEffect 側の
+    // 既存の夢の読み込みで画面の一覧を上書きしないようにする
+    // （直後に setDreams(prev => [...prev, 新しい夢]) で足す夢と競合するため）。
+    existingDreamsFetchStateRef.current = "done";
+
     if (verified?.user) {
+      // Cookie のセッションは生きていたのに、画面は未ログインとして始まった場合
+      // （localStorage の手がかりが消えていた等）。体験中の人なら、ここで既存の夢を
+      // 先に読み込んでおく。await してから戻るので、このあと足す新しい夢とは競合しない。
+      if (verified.user.trial_user && !verified.user.premium) {
+        try {
+          const existingDreams = await apiClient.get<Dream[]>("/dreams");
+          setDreams(existingDreams.map(toLocalDream));
+        } catch {
+          // 読み込めなくても保存は続ける。件数の上限はバックエンドが守る。
+        }
+      }
       login(verified.user);
       return true;
     }
