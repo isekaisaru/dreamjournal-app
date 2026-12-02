@@ -4,6 +4,7 @@ import { Noto_Sans_JP } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import Header from "./Header";
+import AuthUnavailableNotice from "./components/AuthUnavailableNotice";
 import Footer from "./components/Footer";
 import { Suspense } from "react";
 import Loading from "./loading";
@@ -84,6 +85,7 @@ export default function RootLayout({
               <Sidebar />
               <div className="flex min-w-0 flex-grow flex-col px-4 sm:px-6 lg:px-8">
                 <Header />
+                <AuthUnavailableNotice />
                 <div className="flex flex-grow flex-col">
                   <main className="flex-grow">
                     <Suspense fallback={<Loading />}>{children}</Suspense>
