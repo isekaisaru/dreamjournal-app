@@ -536,3 +536,98 @@ test.describe("トライアルページ：再読み込み後も保存した夢�
     expect(state.trialLoginCalls).toBe(0);
   });
 });
+
+// #645（再読み込みで保存済みの夢を読み込む）と #646（残りAI分析をサーバーの使用回数に合わせる）を
+// 組み合わせたときの回帰テスト。どちらか一方だけが効いていても、このテストは通らない。
+test.describe("トライアルページ：再読み込み後の夢の件数と残りAI分析回数", () => {
+  const USED_TWICE_USER = {
+    id: 98,
+    email: "trial_used_twice@example.com",
+    username: "trial_98",
+    trial_user: true,
+    premium: false,
+    trial_analysis_count: 2,
+  };
+  const SAVED_DREAM = {
+    id: 1,
+    title: "前に保存した夢",
+    content: "まえの夢",
+    created_at: "2026-12-01T00:00:00.000Z",
+    analysis_json: null,
+    analysis_status: null,
+    emotions: [],
+  };
+
+  const setupMocks = async (page: import("@playwright/test").Page) => {
+    const dreams: (typeof SAVED_DREAM)[] = [SAVED_DREAM];
+    const state = { trialLoginCalls: 0 };
+    await page.route("**/auth/verify", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ authenticated: true, user: USED_TWICE_USER }),
+      })
+    );
+    await page.route("**/auth/refresh", (route) =>
+      route.fulfill({ status: 401, contentType: "application/json", body: "{}" })
+    );
+    await page.route("**/auth/trial_login", async (route) => {
+      state.trialLoginCalls += 1;
+      await route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+    });
+    await page.route("**/dreams", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(dreams),
+        });
+        return;
+      }
+      if (route.request().method() === "POST") {
+        const created = { ...SAVED_DREAM, id: dreams.length + 1, title: "新しい夢" };
+        dreams.push(created);
+        await route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify(created),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+    return state;
+  };
+
+  test("ログインの手がかりがある状態で再読み込みすると、既存の夢と残り回数がサーバーに合う", async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      window.localStorage.setItem("dreamjournal_auth_hint", "1")
+    );
+    const state = await setupMocks(page);
+
+    await page.goto("/trial");
+
+    await expect(page.getByText("記録した夢 (1/7)")).toBeVisible();
+    await expect(page.getByText(/残りAI分析:\s*1回/)).toBeVisible();
+    expect(state.trialLoginCalls).toBe(0);
+  });
+
+  test("手がかりが消えていても Cookie が生きていれば、記録したときに夢と残り回数を引き継ぐ", async ({
+    page,
+  }) => {
+    const state = await setupMocks(page);
+
+    await page.goto("/trial");
+    // 最初は未ログインに見えるので、ページ内の数（0回使用）で表示される
+    await expect(page.getByText(/残りAI分析:\s*3回/)).toBeVisible();
+
+    await page.locator("#description").fill("つぎの夢");
+    await page.getByRole("button", { name: "記録だけする（分析なし）" }).click();
+
+    await expect(page.getByText("記録した夢 (2/7)")).toBeVisible();
+    await expect(page.getByText(/残りAI分析:\s*1回/)).toBeVisible();
+    expect(state.trialLoginCalls).toBe(0);
+  });
+});
