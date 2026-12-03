@@ -548,17 +548,12 @@ class DreamsController < ApplicationController
       end
     end
 
+    # 自分の夢の中からだけ探す。他人の夢も「存在しない夢」と同じ 404・同じ本文にして、
+    # ID を順に試しても、その番号の夢があるかどうかを推測できないようにする。
     def set_dream_and_authorize_user
-      @dream = Dream.find_by(id: params[:id])
+      @dream = current_user.dreams.find_by(id: params[:id])
+      return if @dream
 
-      unless @dream
-        render json: { error: '指定された夢が見つかりません' }, status: :not_found
-        return
-      end
-
-      unless @dream.user_id == @current_user.id
-        Rails.logger.warn "User #{@current_user.id} attemptec to access dream #{@dream.id} #{@dream.user_id}" if Rails.env.development?
-        render json: { error: "この夢へのアクセス権限がありません" }, status: :forbidden
-      end
+      render json: { error: '指定された夢が見つかりません' }, status: :not_found
     end
 end
