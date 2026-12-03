@@ -1,6 +1,11 @@
+require "digest"
+
 class WebhooksController < ApplicationController
   class InvalidCheckoutSessionPayloadError < StandardError; end
   class UnresolvedWebhookDataError < StandardError; end
+
+  # 同じ購読の処理を待つ上限（lock_subscription! を参照）
+  SUBSCRIPTION_LOCK_TIMEOUT = '5s'
 
   # Rails API モードでは CSRF保護はデフォルトで無効のため、
   # verify_authenticity_token のスキップは不要。
@@ -90,6 +95,8 @@ class WebhooksController < ApplicationController
       mark_checkout_attempt_completed!(session)
     when 'invoice.payment_succeeded'
       handle_invoice_payment_succeeded(event.data.object, event.id)
+    when 'customer.subscription.updated'
+      handle_subscription_updated(event.data.object, event.id)
     when 'customer.subscription.deleted'
       handle_subscription_deleted(event.data.object, event.id)
     else
@@ -149,6 +156,7 @@ class WebhooksController < ApplicationController
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription checkout is missing subscription id' if stripe_subscription_id.blank?
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription checkout is missing customer id' if stripe_customer_id.blank?
 
+    lock_subscription!(stripe_subscription_id)
     latest_subscription = Stripe::Subscription.retrieve(stripe_subscription_id)
     subscription, user = sync_subscription!(
       latest_subscription,
@@ -171,6 +179,7 @@ class WebhooksController < ApplicationController
     stripe_customer_id = extract_object_id(invoice.customer)
     raise InvalidCheckoutSessionPayloadError, 'Stripe invoice is missing subscription id' if stripe_subscription_id.blank?
 
+    lock_subscription!(stripe_subscription_id)
     latest_subscription = Stripe::Subscription.retrieve(stripe_subscription_id)
     subscription, user = sync_subscription!(
       latest_subscription,
@@ -188,10 +197,44 @@ class WebhooksController < ApplicationController
     Rails.logger.info("[Webhook] 月次請求成功 user_id=#{user.id} sub_id=#{stripe_subscription_id}")
   end
 
+  # 支払い失敗が続いた（unpaid）、一時停止（paused）など、削除を伴わない状態の変化を同期する。
+  # これが無いと、unpaid になっても premium が true のまま残る。
+  # イベントは順不同で届くため、イベント本文ではなく Stripe の最新状態を取り直して保存する。
+  # まだ行が無い購読（Checkout 完了前の作成・更新）は、checkout.session.completed が最新状態で作るので、ここでは何もしない。
+  def handle_subscription_updated(subscription_object, event_id)
+    stripe_subscription_id = extract_object_id(subscription_object)
+    raise InvalidCheckoutSessionPayloadError, 'Stripe subscription update is missing subscription id' if stripe_subscription_id.blank?
+
+    # 初回同期（checkout.session.completed）が Stripe から取得して保存し終えるまで待ってから、行の有無を見る
+    lock_subscription!(stripe_subscription_id)
+    unless Subscription.exists?(stripe_subscription_id: stripe_subscription_id)
+      PaymentsObservability.log(
+        event: 'webhook.subscription.updated_unknown',
+        stripe_event_id: event_id,
+        stripe_subscription_id: stripe_subscription_id
+      )
+      return
+    end
+
+    latest_subscription = Stripe::Subscription.retrieve(stripe_subscription_id)
+    subscription, user = sync_subscription!(latest_subscription)
+
+    PaymentsObservability.increment('webhook.subscription.updated', user_id: user.id)
+    PaymentsObservability.log(
+      event: 'webhook.subscription.updated',
+      user_id: user.id,
+      stripe_event_id: event_id,
+      stripe_subscription_id: stripe_subscription_id,
+      subscription_status: subscription.status
+    )
+    Rails.logger.info("[Webhook] サブスク更新 user_id=#{user.id} sub_id=#{stripe_subscription_id} status=#{subscription.status}")
+  end
+
   def handle_subscription_deleted(subscription_object, event_id)
     stripe_subscription_id = extract_object_id(subscription_object)
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription deletion is missing subscription id' if stripe_subscription_id.blank?
 
+    lock_subscription!(stripe_subscription_id)
     subscription, user = sync_subscription!(subscription_object)
 
     PaymentsObservability.increment('webhook.subscription.deleted', user_id: user.id)
@@ -304,6 +347,28 @@ class WebhooksController < ApplicationController
     end
 
     session.customer_email if session.respond_to?(:customer_email)
+  end
+
+  # 同じ購読に対する Webhook 処理を、Stripe から最新状態を取得する前から保存のコミットまで直列化する。
+  # イベント ID 単位のロック（StripeWebhookEventProcessor）では、別イベント同士の
+  # 「A が古い状態を取得 → B が新しい状態を保存 → A が古い状態で上書き」を防げないため。
+  # pg_advisory_xact_lock は、StripeWebhookEventProcessor が開いたトランザクションの終わりで外れる。
+  #
+  # 待つのは SUBSCRIPTION_LOCK_TIMEOUT まで。先に持っている処理は Stripe と通信中のことがあり、
+  # Stripe が遅いと最長で数分（stripe-ruby の既定: 接続30秒・読み取り80秒・再試行2回）かかる。
+  # そのあいだ待つ側も Puma のスレッドと DB 接続を1つずつ使い続けるので、待ちは短く切り上げて
+  # 500 を返し、Stripe の再送（数分後）に任せる。処理済みの印は付かないので、再送で必ずやり直す。
+  def lock_subscription!(stripe_subscription_id)
+    lock_key = Digest::SHA256.digest("stripe_subscription:#{stripe_subscription_id}").unpack1('q>')
+    connection = ApplicationRecord.connection
+    connection.execute(
+      ApplicationRecord.sanitize_sql_array(['SET LOCAL lock_timeout = ?', SUBSCRIPTION_LOCK_TIMEOUT])
+    )
+    connection.execute(
+      ApplicationRecord.sanitize_sql_array(['SELECT pg_advisory_xact_lock(?)', lock_key])
+    )
+    # このあとの行ロック（with_lock）には影響させない
+    connection.execute('SET LOCAL lock_timeout = DEFAULT')
   end
 
   def extract_object_id(value)
