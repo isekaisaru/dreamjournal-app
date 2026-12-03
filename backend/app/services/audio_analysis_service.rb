@@ -6,6 +6,9 @@ class AudioAnalysisService
   class TranscriptionError < StandardError; end
   class AnalysisError < StandardError; end
 
+  # 送ったあとで答えを待ちきれなかったもの（OpenAI 側では処理が終わって課金されたかもしれない）
+  TIMEOUT_ERRORS = [Faraday::TimeoutError, Net::ReadTimeout, Net::OpenTimeout].freeze
+
   def initialize(file_source, age_group: "child", analysis_tone: "auto")
     @file_source = file_source
     @age_group = age_group
@@ -13,19 +16,35 @@ class AudioAnalysisService
     @client = $openai_client
   end
 
+  CONFIG_MISSING_MESSAGE = "AI分析サービスの設定が不足しています。時間をおいてもう一度お試しください。"
+
   def call
-    return { error: "AI分析サービスの設定が不足しています。時間をおいてもう一度お試しください。" } unless @client
+    return { error: CONFIG_MISSING_MESSAGE } unless @client
 
-    validate_file!
-
-    transcript_text = transcribe_audio
-    analysis_data = analyze_transcript(transcript_text)
+    transcript_text = transcribe
+    analysis_data = analyze(transcript_text)
 
     {
       transcript: transcript_text,
       analysis: analysis_data[:analysis],
       emotion_tags: analysis_data[:emotion_tags]
     }
+  end
+
+  # 書き起こしだけを行う（Whisper / gpt-transcribe の課金はここ）。
+  # ジョブは書き起こしを先に保存し、リトライでは書き起こしをやり直さない。
+  def transcribe
+    raise TranscriptionError, CONFIG_MISSING_MESSAGE unless @client
+
+    validate_file!
+    transcribe_audio
+  end
+
+  # 書き起こした文を分析する（チャットの課金はここ）
+  def analyze(transcript_text)
+    raise AnalysisError, CONFIG_MISSING_MESSAGE unless @client
+
+    analyze_transcript(transcript_text)
   end
 
   private
@@ -77,16 +96,13 @@ class AudioAnalysisService
       IO.copy_stream(source_io, temp_file)
       temp_file.rewind
 
-      response = @client.audio.transcribe(
-        parameters: {
-          model: "whisper-1",
-          file: temp_file,
-          response_format: "json",
-          language: "ja"
-        }
-      )
+      model = OpenAiModels.transcribe_model
+      response, duration_ms = OpenAiModels.timed do
+        @client.audio.transcribe(parameters: OpenAiModels.transcription_parameters(file: temp_file, model: model))
+      end
+      OpenAiModels.log_usage(feature: :audio_transcription, model: model, response: response, duration_ms: duration_ms)
 
-      transcript = response["text"]&.strip
+      transcript = response.is_a?(Hash) ? response["text"].to_s.strip : nil
       raise TranscriptionError, "文字起こしに失敗しました" if transcript.blank?
 
       transcript
@@ -96,21 +112,24 @@ class AudioAnalysisService
   def analyze_transcript(text)
     system_prompt = TonePromptBuilder.build(age_group: @age_group, analysis_tone: @analysis_tone)
 
-    response = @client.chat(
-      parameters: {
-        model: ENV["OPENAI_CHAT_MODEL"].presence || "gpt-4o-mini",
+    model = OpenAiModels.chat_model
+    response, duration_ms = OpenAiModels.timed do
+      @client.chat(parameters: OpenAiModels.chat_parameters(
+        model: model,
         messages: [
           { role: "system", content: system_prompt },
           { role: "user", content: "夢の内容: #{text}" }
         ],
         temperature: 0.7,
-        response_format: { type: "json_object" }
-      }
-    )
+        # 以前は上限なし。推論モデルでは枠が必須なので、夢分析と同じ 600 にそろえる
+        max_tokens: 600
+      ))
+    end
+    OpenAiModels.log_usage(feature: :audio_analysis, model: model, response: response, duration_ms: duration_ms)
 
-    content = response.dig("choices", 0, "message", "content")
+    content, empty_category = OpenAiModels.extract_chat_content(response)
     if content.nil?
-      AiErrorLog.error(feature: :audio_analysis, category: :empty_response)
+      AiErrorLog.error(feature: :audio_analysis, category: empty_category)
       raise AnalysisError, "分析結果の解析に失敗しました。"
     end
 
@@ -133,7 +152,10 @@ class AudioAnalysisService
       analysis: parsed["analysis"].to_s,
       emotion_tags: Array(parsed["emotion_tags"])
     }
-  rescue OpenAI::Error => e
+  rescue *TIMEOUT_ERRORS
+    # 時間切れはジョブ側で「結果不明」として扱う（枠は返さない）。中身を持たないのでそのまま投げる
+    raise
+  rescue OpenAI::Error, Faraday::Error => e
     AiErrorLog.error(feature: :audio_analysis, category: :api_error, error: e)
     # OpenAI::Error の message にも応答が入りうるので、cause に残さない
     raise AnalysisError, "AIとの通信に失敗しました。", cause: nil
