@@ -19,9 +19,27 @@ module OpenAiModels
   DEFAULT_CHAT_MODEL = "gpt-4o-mini"
   DEFAULT_TRANSCRIBE_MODEL = "whisper-1"
   DEFAULT_REASONING_EFFORT = "low"
-  REASONING_EFFORTS = %w[none minimal low medium high].freeze
+  # gpt-6-luna のモデルページ（2026-12-03 確認）で使える値は none / low / medium / high / xhigh / max。
+  # "minimal" は luna に無く、送ると 400 になるので受け付けない（既定の low に戻す）。
+  # xhigh / max は推論トークン（＝出力料金）が大きく増えるので、このアプリでは使わない。
+  REASONING_EFFORTS = %w[none low medium high].freeze
   DEFAULT_MAX_COMPLETION_TOKENS = 2000
   TRANSCRIBE_LANGUAGE = "ja"
+
+  # OpenAI 公式 Deprecations ページの提供終了日（2026-12-03 確認）。後継もそこに書かれたもの。
+  # https://developers.openai.com/api/docs/deprecations
+  # 公式に日付が出たら、ここに足す（モデル名 => [終了日, 後継]）。
+  SHUTDOWN_SCHEDULE = {
+    "gpt-4o-mini" => [Date.new(2027, 1, 14), "gpt-6-luna"],
+    "gpt-4o-mini-2024-07-18" => [Date.new(2027, 1, 14), "gpt-6-luna"],
+    "whisper-1" => [Date.new(2027, 2, 26), "gpt-transcribe"],
+    "gpt-4o-transcribe" => [Date.new(2027, 2, 26), "gpt-transcribe"],
+    "gpt-4o-mini-transcribe" => [Date.new(2027, 2, 26), "gpt-transcribe"],
+    "gpt-image-2" => [Date.new(2027, 2, 10), "gpt-image-2.6-flare"]
+  }.freeze
+
+  # 終了日のこの日数前から、起動時に警告を出す
+  SHUTDOWN_WARNING_DAYS = 45
 
   # 推論モデルの名前の形（o1/o3/o4-mini、gpt-5 系、gpt-6 系）。
   # gpt-4o / gpt-4.1 系は推論モデルではない。
@@ -38,6 +56,34 @@ module OpenAiModels
 
   def transcribe_model
     pick_model(ENV["OPENAI_TRANSCRIBE_MODEL"], DEFAULT_TRANSCRIBE_MODEL)
+  end
+
+  # 今使っているモデル（環境変数込み）と、それぞれの終了日までの日数。API は呼ばない。
+  # 戻り値: [{ role:, model:, shutdown_on:, replacement:, days_left: }]（終了日が無いものは nil）
+  def model_status(today: Date.current, image_model: ENV["OPENAI_IMAGE_MODEL"].presence || DreamsController::DEFAULT_IMAGE_MODEL)
+    { chat: chat_model, transcribe: transcribe_model, image: image_model.to_s }.map do |role, model|
+      shutdown_on, replacement = SHUTDOWN_SCHEDULE[model]
+      {
+        role: role,
+        model: model,
+        shutdown_on: shutdown_on,
+        replacement: replacement,
+        days_left: shutdown_on && (shutdown_on - today).to_i
+      }
+    end
+  end
+
+  # 終了が近い（SHUTDOWN_WARNING_DAYS 以内）か、もう終わったモデルの警告文。数とモデル名だけ。
+  def shutdown_warnings(today: Date.current, **options)
+    model_status(today: today, **options).filter_map do |row|
+      next if row[:days_left].nil? || row[:days_left] > SHUTDOWN_WARNING_DAYS
+
+      if row[:days_left].negative?
+        "[ai_model] #{row[:role]} model=#{row[:model]} は #{row[:shutdown_on]} に提供終了しています。後継 #{row[:replacement]} へ切り替えてください"
+      else
+        "[ai_model] #{row[:role]} model=#{row[:model]} は #{row[:shutdown_on]} に提供終了します（あと#{row[:days_left]}日）。後継 #{row[:replacement]} へ切り替えてください"
+      end
+    end
   end
 
   def reasoning_model?(model)
