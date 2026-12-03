@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { DreamProfile } from "@/app/types";
-import { getGrowthLevel, getCanopyScale } from "@/lib/forest";
+import { getGrowthLevel, getCanopyScale, growthHint } from "@/lib/forest";
 import ForestTree from "./ForestTree";
 
 interface MiniTreeProps {
@@ -15,7 +15,7 @@ interface MiniTreeProps {
 /**
  * 森の一覧画面に並ぶ木。
  * - 選択中 / ホバー中は光のリング + ラベル強調
- * - ラベルは 2 行: 「🌙 そら」 / 「若木｜ゆめ 14こ」
+ * - ラベルは 3 行: 「🌙 そら」 / 「若木｜ゆめ 14こ」 / 「あと 1こ で『木』」
  * - CSS keyframe sway（forest-sway）で軽く揺れる（JS rAF なし）
  *
  * 注: 一覧APIは各プロフィールの夢本体（dreams）を返さないため、
@@ -27,6 +27,7 @@ export default function MiniTree({ profile, isSelected = false, onSelect, height
   const lvl = getGrowthLevel(count);
   const treeH = height ?? Math.round((120 + lvl.level * 22) * getCanopyScale(lvl.level) * 0.9 + 80);
   const active = isSelected || hovered;
+  const hint = growthHint(count);
 
   return (
     <div
@@ -70,7 +71,7 @@ export default function MiniTree({ profile, isSelected = false, onSelect, height
       <button
         type="button"
         onClick={onSelect}
-        aria-label={`${profile.name}の き。${lvl.name}、ゆめ ${count}こ。タップで くわしく見る`}
+        aria-label={`${profile.name}の き。${lvl.name}、ゆめ ${count}こ。${hint}。タップで くわしく見る`}
         className="forest-tree-btn mt-[-4px] flex flex-col items-center gap-0.5 rounded-[14px] px-3 py-1.5 backdrop-blur-md transition-all"
         style={{
           background: active ? "rgba(18,18,46,0.92)" : "rgba(10,11,30,0.78)",
@@ -85,6 +86,9 @@ export default function MiniTree({ profile, isSelected = false, onSelect, height
         <span style={{ fontSize: 11.5, color: "#aeb8d6", fontWeight: 600 }}>
           <span style={{ color: profile.color, fontWeight: 800 }}>{lvl.name}</span>
           ｜ゆめ {count}こ
+        </span>
+        <span data-testid="growth-hint" style={{ fontSize: 10.5, color: "#cbd5f5", fontWeight: 600 }}>
+          {hint}
         </span>
       </button>
     </div>

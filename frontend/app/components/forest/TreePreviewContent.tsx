@@ -1,7 +1,7 @@
 "use client";
 
 import type { DreamProfile, Dream } from "@/app/types";
-import { getGrowthLevel, EMOTION_COLORS } from "@/lib/forest";
+import { getGrowthLevel, growthHint, EMOTION_COLORS } from "@/lib/forest";
 
 interface TreePreviewContentProps {
   profile: DreamProfile;
@@ -49,6 +49,9 @@ export default function TreePreviewContent({
           <p className="text-[17px] font-black">{profile.name}の き</p>
           <p className="text-[12.5px] font-bold" style={{ color: profile.color }}>
             {lvl.name}（{lvl.reading}）・ ゆめ {profile.dreams_count ?? 0}こ
+          </p>
+          <p className="text-[11.5px] font-semibold text-white/60">
+            {growthHint(profile.dreams_count ?? 0)}
           </p>
         </div>
       </div>
