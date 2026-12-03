@@ -630,7 +630,7 @@ RSpec.describe 'Dreams API', type: :request do
 
       it '夢の分析ジョブをキューに入れ、202 Acceptedを返す' do
         # perform_enqueued_jobs ブロック内でジョブがキューに入ることを確認
-        assert_enqueued_with(job: AnalyzeDreamJob, args: [dream.id]) do
+        assert_enqueued_with(job: AnalyzeDreamJob, args: [dream.id, { mode: AnalyzeDreamJob::MODE_TEXT }]) do
           authenticated_post "/dreams/#{dream.id}/analyze", user
         end
 

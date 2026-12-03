@@ -416,3 +416,91 @@ describe("TrialPage: 既存の夢をDBから読み込んで件数表示に反映
     ).not.toBeDisabled();
   });
 });
+
+// 「残りAI分析: N回」がページ内の数だけで作られていたため、再読み込みすると
+// 必ず「3回」に戻っていた（2026-12-02 本番QAで判明）。サーバーが数えている
+// trial_analysis_count（/auth/verify のユーザー情報）に合わせることを確かめる。
+describe("TrialPage: 残りAI分析回数をサーバーの使用回数に合わせる", () => {
+  const remainingText = () =>
+    screen.getByText("残りAI分析:", { exact: false }).querySelector("span")
+      ?.textContent;
+
+  it("使用回数2のtrialユーザーは、再読み込み後も「1回」と表示する", async () => {
+    mockedUseAuth.mockReturnValue(
+      makeAuth({ user: { id: "1", trial_user: true, trial_analysis_count: 2 } })
+    );
+
+    render(<TrialPage />);
+    await waitForExistingDreamsLoaded();
+
+    await waitFor(() => expect(remainingText()).toBe("1回"));
+  });
+
+  it("使用回数3のtrialユーザーは、上限の案内を出し「AIにきいてみる」を押せない", async () => {
+    mockedUseAuth.mockReturnValue(
+      makeAuth({ user: { id: "1", trial_user: true, trial_analysis_count: 3 } })
+    );
+
+    render(<TrialPage />);
+    await waitForExistingDreamsLoaded();
+    writeDream("もう ぶんせき できない ゆめ");
+
+    expect(
+      await screen.findByText("体験版のAI分析を使い切りました")
+    ).toBeInTheDocument();
+    // 上限に達したら残り回数バッジは消え、案内カードに置きかわる
+    expect(screen.queryByText("残りAI分析:", { exact: false })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /AIにきいてみる/ })
+    ).toBeDisabled();
+  });
+
+  it("使用回数が無い（0）なら、これまでどおり「3回」と表示する", async () => {
+    render(<TrialPage />);
+    await waitForExistingDreamsLoaded();
+
+    expect(remainingText()).toBe("3回");
+    expect(
+      screen.queryByText("体験版のAI分析を使い切りました")
+    ).not.toBeInTheDocument();
+  });
+
+  it("premiumのtrialユーザーは、使用回数3でも上限扱いにしない", async () => {
+    mockedUseAuth.mockReturnValue(
+      makeAuth({
+        user: {
+          id: "1",
+          trial_user: true,
+          premium: true,
+          trial_analysis_count: 3,
+        },
+      })
+    );
+
+    render(<TrialPage />);
+
+    await screen.findByText(/記録した夢 \(0\/7\)/);
+    expect(remainingText()).toBe("3回");
+    expect(
+      screen.queryByText("体験版のAI分析を使い切りました")
+    ).not.toBeInTheDocument();
+  });
+
+  it("サーバーの使用回数1のあとに1回分析すると「1回」になり、二重に数えない", async () => {
+    mockedUseAuth.mockReturnValue(
+      makeAuth({ user: { id: "1", trial_user: true, trial_analysis_count: 1 } })
+    );
+
+    render(<TrialPage />);
+    await waitForExistingDreamsLoaded();
+    await waitFor(() => expect(remainingText()).toBe("2回"));
+
+    writeDream("きょうの ゆめ");
+    fireEvent.click(screen.getByRole("button", { name: /AIにきいてみる/ }));
+
+    await waitFor(() => expect(remainingText()).toBe("1回"));
+    expect(
+      screen.queryByText("体験版のAI分析を使い切りました")
+    ).not.toBeInTheDocument();
+  });
+});

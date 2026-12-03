@@ -219,10 +219,19 @@ RSpec.describe 'AI の分析文と書き起こしをログに出さない', type
         $openai_client = chat_client
       end
 
+      # 1回失敗させてから、3回とも失敗したときの処理（retries_exhausted）まで進める。
+      # リトライの間は書き起こしの控えを analysis_json に置く（本人のデータ）が、
+      # 最終失敗で固定文言に置き換わることも確かめる
       def run_job
-        AnalyzeDreamJob.new.perform(dream.id)
+        job = AnalyzeDreamJob.new(dream.id)
+        job.perform(dream.id)
         nil
       rescue StandardError => e
+        begin
+          job.send(:retries_exhausted, e)
+        rescue StandardError
+          nil
+        end
         e
       end
 
