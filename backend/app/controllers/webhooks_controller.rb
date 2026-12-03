@@ -235,6 +235,17 @@ class WebhooksController < ApplicationController
     raise InvalidCheckoutSessionPayloadError, 'Stripe subscription deletion is missing subscription id' if stripe_subscription_id.blank?
 
     lock_subscription!(stripe_subscription_id)
+    if deleted_subscription_already_gone?(subscription_object, stripe_subscription_id)
+      PaymentsObservability.increment('webhook.subscription.deleted_unknown')
+      PaymentsObservability.log(
+        event: 'webhook.subscription.deleted_unknown',
+        stripe_event_id: event_id,
+        stripe_subscription_id: stripe_subscription_id
+      )
+      Rails.logger.info("[Webhook] 解約対象が見つからないためスキップ sub_id=#{stripe_subscription_id}")
+      return
+    end
+
     subscription, user = sync_subscription!(subscription_object)
 
     PaymentsObservability.increment('webhook.subscription.deleted', user_id: user.id)
@@ -245,6 +256,22 @@ class WebhooksController < ApplicationController
       stripe_subscription_id: stripe_subscription_id
     )
     Rails.logger.info("[Webhook] サブスク解約 user_id=#{user.id} sub_id=#{stripe_subscription_id}")
+  end
+
+  # 解約の通知が届いたとき、購読の行も、その Stripe 顧客を持つユーザーも無いなら、外す権限がもう無い。
+  # 典型は退会: UsersController#destroy が Stripe の購読を解約してから User（と Subscription）を消すので、
+  # あとから届く customer.subscription.deleted には持ち主がいない。ここで 500 を返すと Stripe が数日再送を続ける。
+  # ユーザーが見つかる場合（Checkout 完了の前に解約が届いた等）は、今までどおり canceled の行を作って同期する。
+  def deleted_subscription_already_gone?(subscription_object, stripe_subscription_id)
+    return false if Subscription.exists?(stripe_subscription_id: stripe_subscription_id)
+
+    customer_id =
+      if subscription_object.respond_to?(:customer)
+        extract_object_id(subscription_object.customer).presence
+      end
+    return true if customer_id.blank?
+
+    !User.exists?(stripe_customer_id: customer_id)
   end
 
   # 同じ subscription に対する複数のWebhookイベント（checkout.session.completed /
