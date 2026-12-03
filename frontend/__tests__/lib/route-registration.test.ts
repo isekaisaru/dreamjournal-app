@@ -43,3 +43,18 @@ describe("認証ゲート登録: /profiles", () => {
     expect(matcherSource).toContain('"/profiles/:path*"');
   });
 });
+
+describe("/trial は公開ページのまま、認証確認の対象にも入れない", () => {
+  // /trial を AUTH_VERIFY_PATH_PREFIXES に入れると、初めての訪問者にも毎回
+  // verify と refresh が飛び、backend が 503 などを返すと "checking" のまま
+  // ボタンが押せなくなる（PR #645 の Codex P1）。再読み込みで夢が消える不具合は
+  // /trial ページ側で直している（e2e/trial-flow.spec.ts の回帰テスト）。
+  it("AUTH_VERIFY_PATH_PREFIXES に /trial を入れない", () => {
+    expect(AUTH_VERIFY_PATH_PREFIXES).not.toContain("/trial");
+  });
+
+  it("保護ページにも検索除外にも入れない", () => {
+    expect(PROTECTED_PAGE_PREFIXES).not.toContain("/trial");
+    expect(NON_INDEXABLE_PATH_PREFIXES).not.toContain("/trial");
+  });
+});
