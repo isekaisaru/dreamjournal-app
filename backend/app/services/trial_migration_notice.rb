@@ -11,6 +11,8 @@
 #   TRIAL_MIGRATION_CUTOFF    この時刻より前に作られたトライアルが対象（ISO 8601、例 2026-11-29T21:20:00Z）
 #   TRIAL_MIGRATION_DEADLINE  本登録の期限（YYYY-MM-DD、日本時間の日付として表示する）
 # 期限の日を過ぎたら出さない（そのあとは失効の段階）。
+# 課金済み（premium: true）のトライアルには出さない。失効タスク（trial:revoke_legacy_sessions）が
+# 課金済みを除外していて「つかえなくなる」は事実と違うため。この人たちには移行計画の段階3で個別に案内する。
 module TrialMigrationNotice
   TIME_ZONE = "Asia/Tokyo"
 
@@ -19,6 +21,7 @@ module TrialMigrationNotice
   # 対象なら期限の日付（"YYYY-MM-DD"）、対象でなければ nil
   def deadline_for(user, now: Time.current)
     return nil unless user&.trial_user?
+    return nil if user.premium?
 
     cutoff = cutoff_time
     deadline = deadline_date

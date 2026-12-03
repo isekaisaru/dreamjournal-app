@@ -30,12 +30,17 @@ RSpec.describe TrialMigrationNotice do
     expect(described_class.deadline_for(old_trial, now: now)).to be_nil
   end
 
-  it "基準時刻より前に作られたトライアルには、期限の日付を返す（課金済みのトライアルも含む）" do
+  it "基準時刻より前に作られたトライアルには、期限の日付を返す" do
+    enable!
+
+    expect(described_class.deadline_for(old_trial, now: now)).to eq("2026-12-10")
+  end
+
+  it "課金済みのトライアルには出さない（失効タスクの対象外なので「つかえなくなる」は誤り）" do
     enable!
     paid = create(:user, trial_user: true, premium: true, created_at: Time.utc(2026, 11, 20))
 
-    expect(described_class.deadline_for(old_trial, now: now)).to eq("2026-12-10")
-    expect(described_class.deadline_for(paid, now: now)).to eq("2026-12-10")
+    expect(described_class.deadline_for(paid, now: now)).to be_nil
   end
 
   it "基準時刻より後のトライアル・本登録の利用者には出さない" do
