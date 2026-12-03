@@ -38,6 +38,15 @@ class DreamsController < ApplicationController
     render json: @dreams.as_json(dream_list_json_options(only: index_columns - [:user_id]))
   end
 
+  # GET /dreams/pending_ids
+  # 画面の PendingDreamsMonitor が「分析待ちの夢はあるか」を知るためだけに使う。
+  # これまでは /dreams を全件（本文・分析結果・感情タグつき）取得して
+  # 絞り込んでいたため、id だけを1回のクエリで返す。
+  def pending_ids
+    ids = current_user.dreams.where(analysis_status: "pending").order(created_at: :desc).pluck(:id)
+    render json: { ids: ids }
+  end
+
   # GET /dreams/statuses?ids=1,2,3
   def statuses
     # 画面が問い合わせるのは分析待ちの夢だけなので 100 件あれば十分。
