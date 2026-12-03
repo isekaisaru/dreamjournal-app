@@ -4,6 +4,7 @@ import {
   fruitPosition,
   fruitColor,
   RECENT_FRUIT_COUNT,
+  growthHint,
 } from "../../lib/forest";
 
 describe("getGrowthLevel", () => {
@@ -65,5 +66,19 @@ describe("fruitColor", () => {
     const withoutEmotion = fruitColor({ id: 2, emotions: [] } as any, "#6366f1");
     expect(withEmotion).toMatch(/^#[0-9a-fA-F]{6}$/);
     expect(withoutEmotion).toBe("#6366f1");
+  });
+});
+
+describe("growthHint", () => {
+  it.each([
+    [0, "あと 1こ で「苗」"],
+    [1, "あと 4こ で「若木」"],
+    [12, "あと 3こ で「木」"],
+    [29, "あと 1こ で「大樹」"],
+    [30, "あと 30こ で「古木」"],
+    [60, "いちばん おおきく そだったよ"],
+    [120, "いちばん おおきく そだったよ"],
+  ])("夢 %i 件 → %s", (count, hint) => {
+    expect(growthHint(count)).toBe(hint);
   });
 });
