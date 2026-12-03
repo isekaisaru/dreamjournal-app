@@ -1,67 +1,129 @@
 # Stripe テストモード QA（12/16〜22）の手順書
 
-一行要約: **テストモードだけで、申し込み・失敗・解約・再送・退会・トライアルからの課金を1回ずつ確かめる。本番の決済は一切しない。**
+一行要約: **本番から切り離した専用環境で、まず「申し込み成功」を1回だけ確かめる。ほかの確認は、別の QA として1つずつ承認してから行う。本番の決済は一切しない。**
 
-状態: 準備のみ。実施は本人。最終更新 2026-12-03（main e29346c。#641 音声枠・#644 subscription.updated 同期はマージ済み。#654 は未マージ）。決済の操作、Stripe ダッシュボードの設定変更、Render の環境変数の変更は、どれも本人が行う。
-安全の決まり（事前確認・実行は1回だけ・止める条件）は [runbook-payments.md の「Stripe test-mode 通しQA」](runbook-payments.md) に従う。この手順書は、その上で「何を確かめるか」を足したもの。
+状態: 準備のみ。実施は本人。最終更新 2026-12-04（main e29346c。#641 音声枠・#644 subscription.updated 同期はマージ済み。#654 は未マージ）。決済の操作、Stripe ダッシュボードの設定変更、環境変数の変更は、どれも本人が行う。
+安全の決まり（事前確認・新しい Checkout は1回だけ・止める条件）は [runbook-payments.md の「Stripe test-mode 通しQA」](runbook-payments.md) に従う。この手順書は、その決まりを守ったまま「何を、どの順で確かめるか」を足したもの。
 
 ## たとえ話
-本番の前の「通し稽古」。舞台（テストモード）の上で、セリフ（申し込み）、つまずき（カード失敗）、退場（解約）、アンコール（Webhook の再送）を1回ずつやってみる。客席（本番）にはだれも入れない。
+本番の前の「通し稽古」。ただし、稽古は**本番の舞台とは別の稽古場**で行う。客席（本番の利用者と本番 DB）にはだれも入れない。最初の稽古は「登場して1曲歌う」だけ。退場や転ぶ場面は、別の日に1つずつ稽古する。
 
-## 0. 始める前に（本人）
-1. Rails の Stripe モードが `test`、キーもテスト用であること（値は表示しない）。
-2. プレミアムの Price がテストモード（`livemode=false`）であること。
-3. Webhook の送り先（テストモード）に、次のイベントが登録されていること。
+## 0. 必須条件: 本番から切り離した専用環境
+
+Stripe をテストモードにすれば、本物のカード決済は起きない。けれども、**アプリの DB は守られない**。このアプリは次のように DB を書きかえるから。
+
+- Checkout のとき、ユーザーの `stripe_customer_id` を書きかえる
+- Webhook で、`premium` と購読（Subscription）の行を書きかえる
+- 退会では、ユーザーそのものを削除する
+
+そのため、QA は次の5つがすべてそろった環境でだけ行う。
+
+| # | 必須 | 守ること |
+|---|---|---|
+| E1 | テスト専用のフロントエンド | 本番の Vercel ドメインを使わない |
+| E2 | テスト専用のバックエンド | 本番の Render サービスを使わない |
+| E3 | テスト専用の DB | 本番 DB とつながらない（接続先のホスト名だけ確かめ、値は記録しない） |
+| E4 | テスト専用の Stripe 環境と Webhook 送り先 | テストモードのキー・Price・Webhook 秘密 |
+| E5 | 本番の利用者と関係のない QA アカウント | QA のために作ったメールアドレスだけを使う |
+
+**やらないこと**: 本番の Render の Stripe キーだけをテスト用に差し替えて QA すること。E2・E3 を満たさないため。
+
+専用環境の作り方は本人が決める（下の「本人に決めてほしいこと」1）。費用のかからない候補は、手元の `docker compose`（フロント・Rails・PostgreSQL を手元で起動）。この場合、Stripe からの Webhook を手元に届ける手段（Stripe CLI の `stripe listen` など）が要る。ツールの導入は本人の承認事項。
+
+## 1. 事前確認（読み取りだけ）
+
+すべて満たすまで Checkout を作らない。
+
+1. 専用環境のバックエンドで動いているコードが、#654 を含む SHA であること。
+   - #654 は**送り先の API の版に関係なく QA の前提**にする。新しい版（`2025-03-31.basil` 以降。`basil` / `clover` / `dahlia` など）では、#654 が無いと `invoice.payment_succeeded` が毎回 500 になる（Invoice の `subscription` が `parent.subscription_details.subscription` に移ったため）。古い版でも、#654 の上で保存値を確かめるほうが結果をはっきり判定できる。
+2. Rails の Stripe モードが `test`、キーもテスト用であること（値は表示しない）。
+3. プレミアムの Price がテストモード（`livemode=false`）であること。
+4. Webhook の送り先（テスト用）に、次のイベントが登録されていること。
    - `checkout.session.completed`
    - `invoice.payment_succeeded`
    - `customer.subscription.deleted`
-   - `customer.subscription.updated`（#644 はマージ済み。登録の追加は本人判断。追加しないと #5 の確認は `webhook.subscription.updated` が出ない）
-4. **送り先の API の版**を見る（ダッシュボード › 開発者 › Webhook › 送り先の詳細。見るだけ、変えない）。
-   - `2025-03-31.basil` 以降（`basil` / `clover` / `dahlia` など）なら、**#654 のマージが QA の前提**。#654 が無いと `invoice.payment_succeeded` が毎回 500 になる（Invoice の `subscription` が `parent.subscription_details.subscription` に移ったため）。
-   - それより古い版なら、#654 が無くても #1〜#10 は通る見込み。ただし `current_period_end` は空のまま保存される（stripe-ruby 19.3.1 が `2026-06-24.dahlia` 固定のため。`premium` の判定には使っていない）。
-   - 版の文字列は記録してよい（秘密ではない）。
-5. QA に使うユーザーを2人決める。本登録済み（メール確認済み）の人と、トライアルの人。
-6. 2人とも、`pending` / `open` / `uncertain` の CheckoutAttempt がないこと（read-only で確認）。
+   - `customer.subscription.updated`（QA-2b に必要。登録は Stripe 設定の変更なので本人判断）
+5. 送り先の **API の版**を見て記録する（ダッシュボード › 開発者 › Webhook › 送り先の詳細。見るだけ。版の文字列は秘密ではない）。
+6. QA アカウントに `pending` / `open` / `uncertain` の CheckoutAttempt がないこと。
 
-## 1. シナリオ
+### 期間の終わり（`current_period_end`）について
+stripe-ruby 19.3.1 は API の版を `2026-06-24.dahlia` に固定している。この版の Subscription には `current_period_end` が無い（各 item にある）。#654 より前のコードでは、`checkout.session.completed` の時点では空で保存され、そのあとの `invoice.payment_succeeded` が請求書の明細から埋めることがある。つまり「必ず空」とも「必ず入る」とも言えない。**#654 の上で QA を行い、保存された値を実際に見て判定する。**`premium` の判定には使っていない。
 
-テストカードは Stripe 公式のテスト用番号を使う（有効期限は未来の日付、CVC は任意の3桁）。
+## 2. QA の順番
 
-| # | やること | 期待する結果 | 確かめる場所 | 自動テストの裏付け |
-|---|---|---|---|---|
-| 1 | 本登録ユーザーでプレミアムを申し込む（4242 4242 4242 4242） | `checkout.session.completed` と `invoice.payment_succeeded` がどちらも 200、Attempt が completed、`premium=true`、Subscription の `current_period_end` が空でない（#654 後） | Render ログ `webhook.subscription.started` と `webhook.subscription.invoice_paid`、ダッシュボードの Webhook 配信履歴、画面のプラン表示 | webhooks_spec「subscription checkout」、webhooks_signed_payload_spec |
-| 2 | 申し込みボタンを2回押す、または完了前に戻ってもう一度押す | 新しい Checkout を作らず、同じセッションに戻る | CheckoutAttempt が1件のまま | checkout_spec / checkout_attempt_spec |
-| 3 | 断られるカード（4000 0000 0000 0002）で申し込む | Stripe の画面でエラー。`premium` は false のまま | 画面、Attempt の状態 | （手動のみ） |
-| 4 | 本人認証つきカード（4000 0025 0000 3155）で申し込む | 認証のあと完了し、`premium=true` | #1 と同じ | （手動のみ） |
-| 5 | 顧客ポータルで「期間の終わりに解約」を選ぶ | 期間の終わりまで `premium=true` のまま | `webhook.subscription.updated status=active` | webhooks_subscription_updated_spec「解約予約」 |
-| 6 | ダッシュボードで購読を「今すぐ解約」する | `premium=false` | `webhook.subscription.deleted` | webhooks_spec「customer.subscription.deleted」 |
-| 7 | ダッシュボードから #1 の Webhook を「再送」する | 200 が返り、行は増えない | `webhook.event.duplicate` | webhooks_spec「同じ event.id を2回」、webhooks_signed_payload_spec「再送」 |
-| 8 | 課金中のユーザーで退会する | Stripe の購読が解約され、そのあと退会が完了する | ダッシュボードの購読状態 | subscription_canceler_spec / users_spec |
-| 9 | トライアルのユーザーでプレミアムを申し込み、そのあと /register で本登録する | 課金も夢もそのまま残る。トライアルのままでも `premium=true` | 画面、`premium` と夢の件数 | （手動。下の注を参照） |
-| 10 | #1 のユーザーで音声記録を6回以上する（#641 はマージ済み。実 AI API を呼ぶので回数は最小に） | 月5回の上限にかからない | 画面 | audio_quota_reservation_spec |
+最初の QA は QA-1 だけ。QA-2 以降は、それぞれ**始める前に本人が承認**する。1つの QA で作る新しい Checkout は最大1回。
 
-注（#9）: トライアルのままでも決済はできる（`require_verified_email` はトライアルを通す）。本登録（convert_trial）は同じ User のまま行うので、購読も残る見込み。ただし、本登録のときにほかのセッションが失効するので、別の端末ではログインし直しになる。
+| 順 | QA | 新しい Checkout | 承認 |
+|---|---|---|---|
+| 最優先 | 0・1 章（環境分離・SHA・API の版） | なし | 読み取りだけ |
+| 1 | QA-1 申し込み成功（重複防止・Webhook・DB・ポータル） | 1回 | 本人承認後 |
+| 2 | QA-2 再送・解約予約・今すぐ解約 | なし | 操作ごとに本人承認 |
+| 3 | QA-3a カード失敗 / QA-3b 本人認証（3D セキュア） | それぞれ1回 | それぞれ本人承認 |
+| 4 | QA-4 トライアルから本登録 | 1回 | 本人承認・専用 QA アカウント |
+| 保留 | QA-5 課金中の退会 | 1回 | 下の懸念が解消してから |
+| 別枠 | QA-6 プレミアムの音声記録6回 | なし | 実 AI API の費用として別に承認 |
 
-### 署名と本文の形（自動テストで確認済み）
-`spec/requests/webhooks_signed_payload_spec.rb`（#654）は、`construct_event` をスタブせず本物の署名検証を通す。正しい署名 200、ちがう秘密・改ざん・300 秒より古い署名は 400、テスト設定に livemode=true のイベントは 500、同じイベントの再送は処理1回。本文は新しい API の版（dahlia）と古い版の両方。手動 QA ではこの部分を繰り返さない。
+### QA-1 申し込み成功（1回だけ）
+- 始める条件: 0・1 章をすべて満たす。QA アカウント A は本登録済み（メール確認済み）で `premium=false`。
+- 手順:
+  1. A でプレミアムの申し込みボタンを押し、Stripe の Checkout 画面が開くのを確かめる。**まだ支払わない。**
+  2. ブラウザで戻り、もう一度申し込みボタンを押す（または2回続けて押す）。**同じ Checkout Session に戻り、CheckoutAttempt が1件のまま**であることを確かめる（重複防止。自動テスト: checkout_spec / checkout_attempt_spec）。
+  3. 4242 4242 4242 4242 で支払う（有効期限は未来の日付、CVC は任意の3桁）。
+  4. 顧客ポータルを開いて、購読が表示されることだけを見る（操作しない）。
+- 期待する結果: `checkout.session.completed` と `invoice.payment_succeeded` がどちらも 200、Attempt が `completed`、`premium=true`、Subscription の `current_period_end` が空でない。
+- 確かめる場所: バックエンドのログ（`webhook.subscription.started`・`webhook.subscription.invoice_paid`）、ダッシュボードの Webhook 配信履歴、画面のプラン表示。
+- 終わる条件: 上の結果がそろった、または「止める条件」に当たった。**この QA ではここで止める。**`premium=true` の A は、このあと申し込み直そうとしても 422（すでにプレミアム会員）になるので、失敗系の確認には使えない。
 
-### 支払い失敗（自動テストで代替）
-更新時の支払い失敗（past_due → unpaid）は、Stripe の「テストクロック」で時間を進めないと起こせない。テストクロックは顧客を作るときに付ける必要があり、アプリが作る顧客には付けられない。そのため、手動 QA では行わず、自動テスト（webhooks_subscription_updated_spec の unpaid / paused / 回復）で確かめる。
+### QA-2 再送・解約予約・今すぐ解約（新しい Checkout なし）
+QA-1 の A をそのまま使う。この順で行い、1つずつ承認する。
+- 2a: ダッシュボードから QA-1 の Webhook を「再送」する → 200、行は増えない、ログに `webhook.event.duplicate`（自動テスト: webhooks_spec「同じ event.id を2回」、webhooks_signed_payload_spec「再送」）。
+- 2b: 顧客ポータルで「期間の終わりに解約」を選ぶ → 期間の終わりまで `premium=true` のまま、ログに `webhook.subscription.updated status=active`（`customer.subscription.updated` の登録が必要。自動テスト: webhooks_subscription_updated_spec「解約予約」）。
+- 2c: ダッシュボードで購読を「今すぐ解約」する → `premium=false`、ログに `webhook.subscription.deleted`（自動テスト: webhooks_spec「customer.subscription.deleted」）。
+- 終わる条件: 2c のあと A は無料会員に戻る。退会の確認（QA-5）や音声の確認（QA-6）には使わない。
 
-## 2. 証拠の残し方
-- 残すのは ID・種類・状態だけにする（main の SHA、Render のリリース、Attempt の ID と状態、Session ID、Webhook の種類と HTTP 状態、`premium` の値）。
-- カード番号・トークン・署名・メールアドレスは残さない。
+### QA-3 失敗系（それぞれ別の承認・別の Checkout）
+`premium=false` の QA アカウントで行う（QA-2c 後の A か、新しい QA アカウント）。
+- **実施の直前に、Stripe 公式の [テストカード一覧](https://docs.stripe.com/testing) と [Billing のテスト手順](https://docs.stripe.com/billing/testing) で番号をもう一度確かめる。**
+- 3a カード失敗: 4000 0000 0000 0002（一般的な拒否）→ Stripe の画面でエラー、`premium=false` のまま、Attempt は completed にならない。
+- 3b 本人認証: 4000 0027 6000 3184（Billing のテスト手順が購読向けに示している「常に認証」カード）→ 認証のあと完了し `premium=true`。2026-12-04 の確認では、Billing のテスト手順にあるのはこの番号だけ。以前の版の手順書にあった 4000 0025 0000 3155 は一般のテストカード一覧にだけ載っている（「設定済みでなければ認証」）。
+- どちらも結果は手動でだけ確かめられる。
 
-## 3. 止める条件
+### QA-4 トライアルから本登録（専用 QA アカウント）
+- トライアルの QA アカウント T でプレミアムを申し込み（4242…）、そのあと /register で本登録する。
+- 期待する結果: 課金も夢もそのまま残る。トライアルのままでも `premium=true`。
+- 注: トライアルのままでも決済はできる（`require_verified_email` はトライアルを通す）。本登録（convert_trial）は同じ User のまま行うので、購読も残る見込み。本登録のときにほかのセッションは失効するので、別の端末ではログインし直しになる。
+
+### QA-5 課金中の退会（保留）
+**保留の理由（既存の実装の懸念。#654 が作ったものではない）**: 退会は「Stripe の購読を今すぐ解約 → User を削除（Subscription も一緒に消える）」の順に進む。Stripe はそのあとで `customer.subscription.deleted` を送ってくるので、届いたときには User も Subscription の行も無い。いまの実装は、購読の持ち主が見つからないと 500 を返す（webhooks_controller の `sync_subscription!` → `UnresolvedWebhookDataError`）。500 が続くと、Stripe は数日のあいだ再送を続ける。
+- 解消してから実施する（修正案は別の PR）。
+- 実施するときは、QA-1 と同じ手順で課金中にした別の QA アカウントを使う。
+
+### QA-6 プレミアムの音声記録6回（別枠）
+実 AI API を呼ぶので費用がかかる。決済の QA とは分けて、回数と費用を承認してから行う（#641。自動テスト: audio_quota_reservation_spec）。
+
+## 3. 自動テストで代わりに確かめるもの
+
+### 署名と本文の形
+`spec/requests/webhooks_signed_payload_spec.rb`（#654）は、`construct_event` をスタブせず、本物の署名検証を通す。正しい署名は 200。ちがう秘密・改ざん・300 秒より古い署名は 400。テスト設定に livemode=true のイベントは 500。同じイベントの再送は処理1回。本文は新しい API の版（dahlia）と古い版の両方。手動 QA ではこの部分を繰り返さない。
+
+### 支払い失敗（更新時）
+更新時の支払い失敗（past_due → unpaid）は、Stripe の「テストクロック」で時間を進めないと起こせない。テストクロックは顧客を作るときに付ける必要があり、アプリが作る顧客には付けられない。そのため手動 QA では行わず、自動テスト（webhooks_subscription_updated_spec の unpaid / paused / 回復）で確かめる。
+
+## 4. 証拠の残し方
+- 残すのは ID・種類・状態だけにする（バックエンドの SHA、Webhook 送り先の API の版、Attempt の ID と状態、Session ID、Webhook の種類と HTTP 状態、`premium` の値、`current_period_end` が空かどうか）。
+- カード番号・トークン・署名・メールアドレス・DB の接続先は残さない。
+
+## 5. 止める条件
 [runbook-payments.md の STOP 条件](runbook-payments.md) のどれかに当たったら、その場で止め、新しい Checkout を作らない。とくに次の場合。
 - live モードの可能性がある
+- 0 章の E1〜E5 のどれかがはっきりしない（本番の DB や利用者に触れる可能性がある）
 - Rails の結果が分からない（時間切れ・`uncertain`）
-- Webhook が 200 以外（とくに `invoice.payment_succeeded` の 500 は、0-4 の API の版と #654 を疑う）
+- Webhook が 200 以外（とくに `invoice.payment_succeeded` の 500 は、#654 が入っているかを疑う）
 
-## 4. 本人に決めてほしいこと
-1. QA の日付（12/16〜22 のどこか）と、使う2人のユーザー
-2. #654 をマージするか（送り先の API の版が basil 以降なら QA の前に必須）
-3. テストモードの Webhook に `customer.subscription.updated` を追加するか（Stripe 設定の変更）
-4. 「支払い失敗」を手動でも確かめたいか（確かめるなら、テストクロックつきの顧客を作る別の手順が要る）
+## 6. 本人に決めてほしいこと
+1. 専用環境をどう用意するか（手元の docker compose＋Webhook の転送手段、など。ツールの導入は承認事項）
+2. QA の日付（12/16〜22 のどこか）と QA アカウント（本登録済み1人・トライアル1人。退会を確かめるならもう1人）
+3. テスト用の Webhook 送り先に `customer.subscription.updated` を追加するか（Stripe 設定の変更）
+4. 「更新時の支払い失敗」を手動でも確かめたいか（確かめるなら、テストクロックつきの顧客を作る別の手順が要る）
 
-本番（live）の送り先も同じ版の問題を持つ。live の送り先の API の版も、見るだけで確かめておくとよい。
+本番（live）の Webhook 送り先も同じ API の版の問題を持つ。live の送り先の API の版も、見るだけで確かめておくとよい。
