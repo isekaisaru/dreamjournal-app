@@ -111,16 +111,9 @@ class DreamsController < ApplicationController
     # （filter_parameter_logging.rb で :title / :content をマスク対象にしている）。
     Rails.logger.info "DreamsController#create called"
 
-    # 音声ファイルがあるかどうかで処理を分岐
-    if params[:dream][:audio].present?
-      @dream = current_user.dreams.build(
-        title: "音声入力された夢 #{Time.current.strftime('%Y-%m-%d %H:%M')}",
-        content: "音声ファイルがアップロードされました。解析待ちです。"
-      )
-      @dream.audio.attach(params[:dream][:audio])
-    else
-      @dream = current_user.dreams.build(dream_params)
-    end
+    # 音声の夢は POST /analyze_audio_dream だけで作る（音声の利用枠を通すため）。
+    # ここで音声を受け付けると、枠を通らずに書き起こし（課金）まで進めてしまう。
+    @dream = current_user.dreams.build(dream_params)
 
     @dream.dream_profile_id ||= current_user.self_dream_profile_id
 
@@ -138,12 +131,6 @@ class DreamsController < ApplicationController
   # 編集開始時にGETで受け取った版番号を expected_edit_version として送らせる。
   # 保存時点の版と一致しなければ、古い内容で新しい保存を上書きしないよう 409 を返す（Issue #561）。
   def update
-    # 音声ファイルが添付された更新リクエストの場合
-    if params[:dream][:audio].present?
-      @dream.audio.attach(params[:dream][:audio])
-      # ここでジョブを起動することも可能
-    end
-
     saved =
       if user_edit_request?
         @dream.apply_user_edit(dream_params, expected_version: expected_edit_version!)
@@ -241,8 +228,8 @@ class DreamsController < ApplicationController
 
     increment_analysis_usage!
 
-    # 3. 非同期ジョブをエンキュー
-    AnalyzeDreamJob.perform_later(@dream.id)
+    # 3. 非同期ジョブをエンキュー。夢の分析の枠で入れるので、音声が添付されていても書き起こさない
+    AnalyzeDreamJob.perform_later(@dream.id, mode: AnalyzeDreamJob::MODE_TEXT)
 
     # 4. レスポンス (202 Accepted)
     render json: { status: "pending" }, status: :accepted, location: analysis_dream_url(@dream)
@@ -376,7 +363,6 @@ class DreamsController < ApplicationController
       params.require(:dream).permit(
         :title,
         :content,
-        :audio,
         :dream_profile_id,
         :analysis_status,
         :analyzed_at,

@@ -52,6 +52,17 @@ RSpec.describe 'Trial Users API', type: :request do
       expect(User.find_by(email: 'trial_example@example.com')).to be_nil
     end
 
+    it '作成に失敗しても、検証エラーの文面は返さない（固定文言）' do
+      allow(AuthService).to receive(:create_trial_user)
+        .and_raise(AuthService::RegistrationError.new('Email trial_zz@example.com has already been taken', []))
+
+      post '/auth/trial_login', as: :json, headers: host
+
+      expect(response).to have_http_status(:internal_server_error)
+      expect(response.body).not_to include('trial_zz@example.com')
+      expect(json_response['error']).to eq('トライアルユーザー作成処理に失敗しました')
+    end
+
     it '発行したパスワードをレスポンスに含めない' do
       post '/auth/trial_login', as: :json, headers: host
 

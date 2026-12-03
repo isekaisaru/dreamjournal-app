@@ -26,7 +26,8 @@ class TrialUsersController < ApplicationController
         )
       rescue AuthService::RegistrationError => e
         Rails.logger.error "TrialUsersController#create failed error_class=#{e.class}"
-        error_response = { body: { error: e.message }, status: :internal_server_error }
+        # 検証エラーの文面は返さない（作成した識別子などに触れうるため）
+        error_response = { body: { error: "トライアルユーザー作成処理に失敗しました" }, status: :internal_server_error }
         raise ActiveRecord::Rollback
       rescue ActiveRecord::RecordInvalid => e
         Rails.logger.error "自分プロフィールの自動作成に失敗しました error_class=#{e.class}"

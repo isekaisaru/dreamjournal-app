@@ -65,8 +65,17 @@ RSpec.describe AnalyzeDreamJob, type: :job do
 
     before { allow(AudioAnalysisService).to receive(:new).and_return(service) }
 
+    # 書き起こしと分析を別々に呼ぶ（リトライで書き起こしをやり直さないため）
+    def stub_audio(res, &during_analysis)
+      allow(service).to receive(:transcribe).and_return(res[:transcript])
+      allow(service).to receive(:analyze) do
+        during_analysis&.call
+        { analysis: res[:analysis], emotion_tags: res[:emotion_tags] }
+      end
+    end
+
     it "本文と題名が仮のままなら、書き起こしを本文に、その冒頭を題名に入れ、編集の版を1つ進める" do
-      allow(service).to receive(:call).and_return(result)
+      stub_audio(result)
 
       described_class.new.perform(dream.id)
 
@@ -80,7 +89,7 @@ RSpec.describe AnalyzeDreamJob, type: :job do
 
     it "長い書き起こしは、最初の文の20文字までを題名にする" do
       long = "宇宙人が家の庭に来て、いっしょに空を飛んで遠くの星まで行く夢を見ました。とても楽しかったです。"
-      allow(service).to receive(:call).and_return(result.merge(transcript: long))
+      stub_audio(result.merge(transcript: long))
 
       described_class.new.perform(dream.id)
 
@@ -90,7 +99,7 @@ RSpec.describe AnalyzeDreamJob, type: :job do
     end
 
     it "最初の文が短いときは、句点を外してその文だけを題名にする" do
-      allow(service).to receive(:call).and_return(result.merge(transcript: "宇宙人が来る夢を見ました。とても楽しかった。"))
+      stub_audio(result.merge(transcript: "宇宙人が来る夢を見ました。とても楽しかった。"))
 
       described_class.new.perform(dream.id)
 
@@ -98,10 +107,7 @@ RSpec.describe AnalyzeDreamJob, type: :job do
     end
 
     it "書き起こしを待つ間に利用者が題名だけを直していたら、その題名を残す" do
-      allow(service).to receive(:call) do
-        Dream.where(id: dream.id).update_all(title: "手で直したタイトル", edit_version: 1)
-        result
-      end
+      stub_audio(result) { Dream.where(id: dream.id).update_all(title: "手で直したタイトル", edit_version: 1) }
 
       described_class.new.perform(dream.id)
 
@@ -113,7 +119,7 @@ RSpec.describe AnalyzeDreamJob, type: :job do
 
     it "題名が仮の形でなければ（今回の変更より前の夢も含めて）題名を変えない" do
       Dream.where(id: dream.id).update_all(title: "音声記録")
-      allow(service).to receive(:call).and_return(result)
+      stub_audio(result)
 
       described_class.new.perform(dream.id)
 
@@ -121,9 +127,8 @@ RSpec.describe AnalyzeDreamJob, type: :job do
     end
 
     it "書き起こしを待つ間に利用者が本文を直していたら、その本文を残して分析結果だけ保存する" do
-      allow(service).to receive(:call) do
+      stub_audio(result) do
         Dream.where(id: dream.id).update_all(title: "手で直したタイトル", content: "手で直した本文", edit_version: 1)
-        result
       end
 
       described_class.new.perform(dream.id)
@@ -137,11 +142,11 @@ RSpec.describe AnalyzeDreamJob, type: :job do
     end
 
     it "書き起こしが空なら失敗として記録し、例外を外へ出さない（リトライで再課金しない）" do
-      allow(service).to receive(:call).and_return(result.merge(transcript: ""))
+      stub_audio(result.merge(transcript: ""))
 
       expect { described_class.new.perform(dream.id) }.not_to raise_error
 
-      expect(service).to have_received(:call).once
+      expect(service).to have_received(:transcribe).once
       dream.reload
       expect(dream.analysis_status).to eq("failed")
       expect(dream.content).to eq("音声解析中...")
@@ -149,10 +154,7 @@ RSpec.describe AnalyzeDreamJob, type: :job do
     end
 
     it "書き起こしを待つ間に夢が削除されても、例外を外へ出さない" do
-      allow(service).to receive(:call) do
-        Dream.find(dream.id).destroy!
-        result
-      end
+      stub_audio(result) { Dream.find(dream.id).destroy! }
 
       expect { described_class.new.perform(dream.id) }.not_to raise_error
       expect(Dream.exists?(dream.id)).to be(false)
