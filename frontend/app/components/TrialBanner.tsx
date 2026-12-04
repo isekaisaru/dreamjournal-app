@@ -8,7 +8,19 @@ export const TRIAL_AUDIO_LIMIT = 1;
 type TrialBannerProps = {
   analysisCount?: number;
   audioCount?: number;
+  /** 古いトライアルの本登録期限（YYYY-MM-DD）。あるときだけ、期限のお知らせを出す */
+  migrationDeadline?: string | null;
 };
+
+// "2026-12-10" → "12がつ10にち"。形が違えば null（お知らせを出さない）
+export function formatMigrationDeadline(value?: string | null): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? "");
+  if (!match) return null;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${month}がつ${day}にち`;
+}
 
 /**
  * お試しユーザー向けのホームバナー。
@@ -17,7 +29,9 @@ type TrialBannerProps = {
 export default function TrialBanner({
   analysisCount = 0,
   audioCount = 0,
+  migrationDeadline = null,
 }: TrialBannerProps) {
+  const deadlineLabel = formatMigrationDeadline(migrationDeadline);
   const analysisRemaining = Math.max(0, TRIAL_ANALYSIS_LIMIT - analysisCount);
   const audioRemaining = Math.max(0, TRIAL_AUDIO_LIMIT - audioCount);
 
@@ -35,6 +49,21 @@ export default function TrialBanner({
           いまは たいけんばん だよ
         </p>
       </div>
+
+      {deadlineLabel && (
+        <div
+          role="note"
+          aria-label="お試しの きげんの お知らせ"
+          className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
+        >
+          <p className="font-bold">
+            この お試しは {deadlineLabel}で つかえなくなるよ
+          </p>
+          <p className="mt-1">
+            それまでに とうろくすると、いまの ゆめは そのまま のこるよ。
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground mb-3">
         <span>
