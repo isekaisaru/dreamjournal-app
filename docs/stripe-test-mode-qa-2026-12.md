@@ -23,10 +23,17 @@ Stripe をテストモードにすれば、本物のカード決済は起きな�
 | E1 | テスト専用のフロントエンド | 本番の Vercel ドメインを使わない |
 | E2 | テスト専用のバックエンド | 本番の Render サービスを使わない |
 | E3 | テスト専用の DB | 本番 DB とつながらない（接続先のホスト名だけ確かめ、値は記録しない） |
-| E4 | テスト専用の Stripe 環境と Webhook 送り先 | テストモードのキー・Price・Webhook 秘密 |
+| E4 | テスト専用の Stripe 環境と Webhook 送り先 | テスト用のキー・Price・Webhook 秘密（下の「Sandbox と旧テストモード」を参照） |
 | E5 | 本番の利用者と関係のない QA アカウント | QA のために作ったメールアドレスだけを使う |
 
 **やらないこと**: 本番の Render の Stripe キーだけをテスト用に差し替えて QA すること。E2・E3 を満たさないため。
+
+### Sandbox と旧テストモードのちがい（E4）
+Stripe のテスト環境は2種類ある（公式: [Sandboxes](https://docs.stripe.com/sandboxes)）。
+- **旧テストモード**（どのアカウントにも1つある「test mode sandbox」）: 一部の設定を live と共有していて、設定の変更が live に影響することがある。
+- **Sandbox**（一般の Sandbox）: 設定・データ・API キーがほかと完全に切り離された環境。Sandbox ごとに既定の API の版を選べ、選んでも live の既定は変わらない。Stripe は新しい連携には Sandbox を勧めている。
+- どちらを使うかは本人が決める。どちらでも、QA で使う Stripe 環境の名前（ダッシュボード左上の表示）を記録し、キー・Price・Webhook 秘密がすべて同じ環境のものかを確かめる。**キーの先頭（`sk_test_` など）だけでは、どちらの環境か見分けられない**（公式に見分け方の記載が無いため）。
+- 旧テストモードを使う場合、Stripe の設定変更（Webhook の追加など）は live に影響しないかを確かめてから、本人が行う。
 
 専用環境の作り方は本人が決める（下の「本人に決めてほしいこと」1）。費用のかからない候補は、手元の `docker compose`（フロント・Rails・PostgreSQL を手元で起動）。この場合、Stripe からの Webhook を手元に届ける手段（Stripe CLI の `stripe listen` など）が要る。ツールの導入は本人の承認事項。
 
@@ -43,7 +50,9 @@ Stripe をテストモードにすれば、本物のカード決済は起きな�
    - `invoice.payment_succeeded`
    - `customer.subscription.deleted`
    - `customer.subscription.updated`（QA-2b に必要。登録は Stripe 設定の変更なので本人判断）
-5. 送り先の **API の版**を見て記録する（ダッシュボード › 開発者 › Webhook › 送り先の詳細。見るだけ。版の文字列は秘密ではない）。
+5. Webhook の本文が届く **API の版**を見て記録する（見るだけ。版の文字列は秘密ではない）。どこを見るかは、Webhook の受け方で変わる。
+   - ダッシュボードに登録した送り先で受ける場合: その送り先の API の版（ダッシュボード › 開発者 › Webhook › 送り先の詳細）。
+   - Stripe CLI の `stripe listen --forward-to` で手元に転送する場合: 送り先を使わないので、**その Stripe 環境（アカウントまたは Sandbox）の既定の API の版**で届く。こちらを見て記録する。`--latest` は付けない（付けると既定ではなく最新の版で届き、記録した版と合わなくなる）。公式: [stripe listen](https://docs.stripe.com/cli/listen)。
 6. QA アカウントに `pending` / `open` / `uncertain` の CheckoutAttempt がないこと。
 
 ### 期間の終わり（`current_period_end`）について
@@ -60,7 +69,7 @@ stripe-ruby 19.3.1 は API の版を `2026-06-24.dahlia` に固定している�
 | 2 | QA-2 再送・解約予約・今すぐ解約 | なし | 操作ごとに本人承認 |
 | 3 | QA-3a カード失敗 / QA-3b 本人認証（3D セキュア） | それぞれ1回（別の QA アカウント） | それぞれ本人承認 |
 | 4 | QA-4 トライアルから本登録 | 1回 | 本人承認・専用 QA アカウント |
-| 保留 | QA-5 課金中の退会 | 1回 | 下の懸念が解消してから |
+| 保留 | QA-5 課金中の退会 | 1回 | #658 が専用環境のバックエンドに入ってから |
 | 別枠 | QA-6 プレミアムの音声記録6回 | なし | 実 AI API の費用として別に承認 |
 
 ### QA-1 申し込み成功（1回だけ）
@@ -95,9 +104,11 @@ QA-1 の A をそのまま使う。この順で行い、1つずつ承認する�
 - 注: トライアルのままでも決済はできる（`require_verified_email` はトライアルを通す）。本登録（convert_trial）は同じ User のまま行うので、購読も残る見込み。本登録のときにほかのセッションは失効するので、別の端末ではログインし直しになる。
 
 ### QA-5 課金中の退会（保留）
-**保留の理由（既存の実装の懸念。#654 が作ったものではない）**: 退会は「Stripe の購読を今すぐ解約 → User を削除（Subscription も一緒に消える）」の順に進む。Stripe はそのあとで `customer.subscription.deleted` を送ってくるので、届いたときには User も Subscription の行も無い。いまの実装は、購読の持ち主が見つからないと 500 を返す（webhooks_controller の `sync_subscription!` → `UnresolvedWebhookDataError`）。500 が続くと、Stripe は数日のあいだ再送を続ける。
-- 解消してから実施する（修正案は別の PR）。
-- 実施するときは、QA-1 と同じ手順で課金中にした別の QA アカウントを使う。
+退会は「Stripe の購読を今すぐ解約 → User を削除（Subscription も一緒に消える）」の順に進む。Stripe はそのあとで `customer.subscription.deleted` を送ってくるので、届いたときには User も Subscription の行も無い。この通知の扱いは #658 の前後で変わる。
+- **#658 より前（2026-12-04 時点の main e29346c）**: 購読の持ち主が見つからないと 500 を返す（`sync_subscription!` → `UnresolvedWebhookDataError`）。500 が続くと、Stripe は数日のあいだ再送を続ける。
+- **#658 のあと**: 購読の行も、その Stripe 顧客を持つユーザーも無いときは、200 を返して処理済みにし、ログに `webhook.subscription.deleted_unknown` を残す（自動テスト: webhooks_spec「退会のあとで届いた場合」）。
+- **保留の理由**: #658 はまだマージされていない。QA-5 は、#658 を含むバックエンドでだけ行う。
+- 実施するときは、QA-1 と同じ手順で課金中にした別の QA アカウントを使う。期待する結果は、退会が完了し、そのあと届く `customer.subscription.deleted` が 200 で、ログに `webhook.subscription.deleted_unknown` が出ること。500 なら #658 が入っていないので止める。
 
 ### QA-6 プレミアムの音声記録6回（別枠）
 実 AI API を呼ぶので費用がかかる。決済の QA とは分けて、回数と費用を承認してから行う（#641。自動テスト: audio_quota_reservation_spec）。
