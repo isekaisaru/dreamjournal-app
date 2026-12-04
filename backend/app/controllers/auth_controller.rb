@@ -123,6 +123,12 @@ class AuthController < ApplicationController
   def logout
     refresh_token = cookies[:refresh_token]
 
+    # Cookie は最長 30 日残るので、サーバー側の失効が失敗しても端末の Cookie は必ず消す。
+    # HttpOnly なのでフロントの JS からは消せず、ここで消さないと「画面はログアウト済み・
+    # Cookie は残っている」状態になる。
+    cookies.delete(:access_token)
+    cookies.delete(:refresh_token, path: '/')
+
     begin
       # 該当セッションのみを失効させる（他端末のログインは維持される）
       AuthService.revoke_session(refresh_token) if refresh_token.present?
@@ -138,8 +144,6 @@ class AuthController < ApplicationController
       return
     end
 
-    cookies.delete(:access_token)
-    cookies.delete(:refresh_token, path: '/')
     render json: { message: "ログアウトしました" }, status: :ok
   end
 
