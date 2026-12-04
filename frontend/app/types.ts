@@ -30,6 +30,7 @@ export interface User {
   trial_analysis_count?: number; // お試しのAI分析 使用回数
   trial_audio_count?: number;    // お試しの音声記録 使用回数
   email_verified?: boolean;      // メールアドレス確認済みかどうか
+  trial_migration_deadline?: string | null; // 古いトライアルの本登録期限（YYYY-MM-DD）。対象外は null
 }
 
 // Backendから直接受け取るユーザー情報の型。IDは数値。
@@ -46,6 +47,7 @@ export interface BackendUser {
   trial_analysis_count?: number;
   trial_audio_count?: number;
   email_verified?: boolean;
+  trial_migration_deadline?: string | null;
 }
 
 export interface Emotion {

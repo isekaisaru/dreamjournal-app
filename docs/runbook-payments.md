@@ -113,6 +113,12 @@
 2. `Rails.logger`の`[BillingPortal]`プレフィックスでエラー詳細を確認（このコントローラはKPIカウンターを持たず、ログのみ）。
 3. `stripe_customer_id`が未設定の場合、`checkout`が一度も成功していない可能性が高いため症状3)・4)から遡って確認する。
 
+### 6-2) 支払い失敗が続いた（unpaid）・一時停止（paused）なのに premium のまま（2026-12-01 追加）
+
+- `customer.subscription.updated` を受けて、Stripe の最新状態を取り直して同期する（`webhooks_controller.rb#handle_subscription_updated`）。
+- まず、Webhook の送り先にこのイベントが登録されているかを Stripe ダッシュボードで確認する。
+- ログ: `webhook.subscription.updated status=...`。行が無い購読は `webhook.subscription.updated_unknown` を出して何もしない（Checkout 完了時に作られる）。
+
 ### 7) 解約(`customer.subscription.deleted`)後もpremiumが戻らない
 
 - 原因候補:
