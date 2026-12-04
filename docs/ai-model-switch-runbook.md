@@ -73,6 +73,8 @@
 | `category=api_error error_class=Faraday::ResourceNotFound` | モデルが終了・名前違い | 同上。1/14 以降は別の後継候補（公式 Deprecations を確認）を入れる |
 | `category=timeout` が増えた | 推論が遅い | `OPENAI_REASONING_EFFORT` を下げる |
 | `category=invalid_json` が増えた | JSON が崩れる | effort を上げる／`gpt-4o-mini` に戻して調査 |
+| luna で `api_error error_class=Faraday::BadRequestError` がすぐ出る | JSON モード（`json_object`）を受け付けない可能性 | `OPENAI_CHAT_RESPONSE_FORMAT=json_schema`（Structured Outputs に切替。6章） |
+| `category=refusal` | Structured Outputs でモデルが答えを断った | 件数を見る。続くならプロンプトを見直す（断りの文はログに出さない） |
 
 - **巻き戻し**: 環境変数を消す（または元の値に戻す）だけ。保存で再起動され、次の要求から元のモデルになる。
 - **2027-01-14 以降は gpt-4o-mini に戻せない**。それまでに gpt-6-luna で 1週間以上動かしておく。
@@ -86,3 +88,19 @@
 ```
 - 費用 ≒ prompt_tokens × 入力単価 ＋ completion_tokens × 出力単価（推論トークンは completion_tokens に含まれる。OpenAI の一般的な数え方で、gpt-6-luna のページには明記がないので比較テストの usage で確かめる）
 - 公式（2026-11-30 時点）: gpt-6-luna 入力 $0.10 / 出力 $0.50（100万トークンあたり）、gpt-transcribe $0.0045/分
+
+## 6. 出力の形（JSON モード / Structured Outputs）
+
+一行要約: **luna で JSON モードが通らなかったら、環境変数を1つ足すだけで「項目まで決めた JSON」に切り替えられる。**
+
+| `OPENAI_CHAT_RESPONSE_FORMAT` | 送る `response_format` | いつ使う |
+|---|---|---|
+| 未設定 / `json_object`（既定） | `{ type: "json_object" }` | 今まで（gpt-4o-mini）どおり |
+| `json_schema` | `{ type: "json_schema", json_schema: { name:, strict: true, schema: } }` | luna が JSON モードを受け付けなかったとき、または比較テストで崩れが多いとき |
+
+- 形は `OpenAiModels::Schemas`（夢と音声の分析 = `analysis` と `emotion_tags`、月のまとめ = `summary`）。プロンプトで頼んでいる形と同じ。
+- 公式（2026-12-04 確認）: gpt-6-luna のモデルページは Structured Outputs を「対応」と明記。JSON モードは Structured Outputs ガイドに「gpt-4o 系と対応する GPT-5 系」とだけあり、luna の記載は無い。ガイドは Structured Outputs を勧めている。
+- 比較テストでは `OPENAI_CHAT_RESPONSE_FORMAT=json_schema` を付けた回も1回は流し、両方の JSON OK 率を見る。
+- 書き起こし（gpt-transcribe）: ruby-openai は配列を multipart の `languages[]=ja` として送る（OpenAI の `include[]` と同じ書き方）。`language` と `languages` は同時に送らない（公式の移行ガイド）。返事の `languages` が空配列でも本文があれば成功として扱う。
+- usage の名前はモデルで違う（チャット: prompt/completion_tokens、gpt-transcribe: input/output_tokens、whisper-1: seconds）。`[ai_usage]` では同じ欄にそろえ、whisper-1 は `audio_seconds=` を付ける。
+- モックの確認: `bundle exec rspec spec/services/openai_model_migration_spec.rb`（本物の ruby-openai＋Faraday のテスト用アダプタで、送る中身と応答の扱いを確かめる。OpenAI にはつながない）
