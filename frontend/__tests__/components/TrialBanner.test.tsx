@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import TrialBanner, {
+  formatMigrationDeadline,
   TRIAL_ANALYSIS_LIMIT,
   TRIAL_AUDIO_LIMIT,
 } from "@/app/components/TrialBanner";
@@ -45,5 +46,31 @@ describe("TrialBanner", () => {
 
     expect(screen.getByText(`${TRIAL_ANALYSIS_LIMIT}回`)).toBeInTheDocument();
     expect(screen.getByText(`${TRIAL_AUDIO_LIMIT}回`)).toBeInTheDocument();
+  });
+
+  describe("古いトライアルの期限のお知らせ", () => {
+    it("期限が無ければ、お知らせを出さない（既定）", () => {
+      render(<TrialBanner analysisCount={0} audioCount={0} />);
+
+      expect(screen.queryByRole("note", { name: /きげん/ })).not.toBeInTheDocument();
+    });
+
+    it("期限があれば、日付と「夢はそのまま残る」ことを伝え、登録ボタンはそのまま", () => {
+      render(
+        <TrialBanner analysisCount={0} audioCount={0} migrationDeadline="2026-12-10" />
+      );
+
+      const note = screen.getByRole("note", { name: /きげん/ });
+      expect(note).toHaveTextContent("12がつ10にちで つかえなくなるよ");
+      expect(note).toHaveTextContent("いまの ゆめは そのまま のこるよ");
+      expect(screen.getByRole("link", { name: /とうろくして/ })).toHaveAttribute("href", "/register");
+    });
+
+    it("形の違う期限は出さない", () => {
+      expect(formatMigrationDeadline("12/10")).toBeNull();
+      expect(formatMigrationDeadline("2026-13-01")).toBeNull();
+      expect(formatMigrationDeadline(null)).toBeNull();
+      expect(formatMigrationDeadline("2026-01-05")).toBe("1がつ5にち");
+    });
   });
 });
