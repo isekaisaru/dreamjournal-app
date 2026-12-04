@@ -54,6 +54,7 @@
 | `checkout.session.completed`（`mode=subscription`） | `handle_subscription_checkout_completed` | `Stripe::Subscription.retrieve` → `subscriptions` upsert → `users.premium` 再計算（`:140-167`, `:210-254`） |
 | `checkout.session.completed`（共通・上記の後） | `mark_checkout_attempt_completed!` | 該当 `checkout_attempts` を `completed` に更新。見つからなければログのみ（`:90`, `:313-326`） |
 | `invoice.payment_succeeded` | `handle_invoice_payment_succeeded` | `Stripe::Subscription.retrieve` → `subscriptions` upsert → `premium` 再計算（`:169-189`） |
+| `customer.subscription.updated` | `handle_subscription_updated` | 既存の行があるときだけ `Stripe::Subscription.retrieve` → `subscriptions` 更新 → `premium` 再計算。行が無ければログのみ（2026-12-01 追加。unpaid / paused を反映する） |
 | `customer.subscription.deleted` | `handle_subscription_deleted` | 受信 payload で `subscriptions` 更新 → `premium` 再計算（`:191-205`） |
 | `charge.refunded` | **未実装**（else 分岐） | 変更なし。`webhook.event.unhandled` を記録して **200**（`:95-99`） |
 | `payment_intent.payment_failed` | **未実装**（else 分岐） | 同上 |
