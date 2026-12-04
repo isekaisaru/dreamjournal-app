@@ -45,15 +45,21 @@ Stripe のテスト環境は2種類ある（公式: [Sandboxes](https://docs.str
    - #654 は**送り先の API の版に関係なく QA の前提**にする。新しい版（`2025-03-31.basil` 以降。`basil` / `clover` / `dahlia` など）では、#654 が無いと `invoice.payment_succeeded` が毎回 500 になる（Invoice の `subscription` が `parent.subscription_details.subscription` に移ったため）。古い版でも、#654 の上で保存値を確かめるほうが結果をはっきり判定できる。
 2. Rails の Stripe モードが `test`、キーもテスト用であること（値は表示しない）。
 3. プレミアムの Price がテストモード（`livemode=false`）であること。
-4. Webhook の送り先（テスト用）に、次のイベントが登録されていること。
-   - `checkout.session.completed`
-   - `invoice.payment_succeeded`
-   - `customer.subscription.deleted`
-   - `customer.subscription.updated`（QA-2b に必要。登録は Stripe 設定の変更なので本人判断）
+4. Webhook の受け方を1つ選び、必要なイベントが届くようにする。どちらも始める前に本人が承認する。
+   必要なイベント: `checkout.session.completed` / `invoice.payment_succeeded` / `customer.subscription.deleted` / `customer.subscription.updated`（QA-2b に必要）
+   - **A. ダッシュボードに送り先を登録する場合**（Stripe 設定の変更）: 送り先に上の4つを登録する。署名用の秘密は、その送り先の詳細画面に出る値。
+   - **B. Stripe CLI の `stripe listen` で手元に転送する場合**（ツールの導入）: 送り先の登録は要らない。ただし `--forward-to` を使うときは、転送するイベントを `--events`・`--all-snapshot`・`--all-thin` のどれかで指定しないとエラーで止まる。ここでは `--events` に上の4つをカンマ区切りで渡す（`*` は使えない）。古い GitHub の wiki（2019年）には `--events` なしの例があるが、いまの公式リファレンスに従う（CLI は実行して確かめていない。公式の記述に基づく）。`--live` は付けない（付けると本番に向く。付けなければ Sandbox に向く）。公式: [stripe listen](https://docs.stripe.com/cli/listen)。
+   - 例（値は自分の環境に合わせる）: `stripe listen --forward-to localhost:3001/webhooks/stripe --events checkout.session.completed,invoice.payment_succeeded,customer.subscription.deleted,customer.subscription.updated`
 5. Webhook の本文が届く **API の版**を見て記録する（見るだけ。版の文字列は秘密ではない）。どこを見るかは、Webhook の受け方で変わる。
    - ダッシュボードに登録した送り先で受ける場合: その送り先の API の版（ダッシュボード › 開発者 › Webhook › 送り先の詳細）。
    - Stripe CLI の `stripe listen --forward-to` で手元に転送する場合: 送り先を使わないので、**その Stripe 環境（アカウントまたは Sandbox）の既定の API の版**で届く。こちらを見て記録する。`--latest` は付けない（付けると既定ではなく最新の版で届き、記録した版と合わなくなる）。公式: [stripe listen](https://docs.stripe.com/cli/listen)。
 6. QA アカウントに `pending` / `open` / `uncertain` の CheckoutAttempt がないこと。
+7. Webhook 署名用の秘密（`whsec_…`）を、専用環境のバックエンドの `STRIPE_WEBHOOK_SECRET` にだけ設定する。
+   - B の場合は `stripe listen` が起動時に表示する値（`--print-secret` で値だけ出せる）。A の送り先の値とは別物として扱い、取り違えない。公式によると、`listen` を再起動しても値は変わらない。
+   - 秘密は画面に出したまま共有しない。手順書・ログ・チャット・スクリーンショット・Git に残さない。手元の `.env`（Git の対象外）にだけ書く。
+   - 本番（Render）の `STRIPE_WEBHOOK_SECRET` には絶対に入れない。本番の値も QA 環境に持ち込まない。
+   - 値が合わないと Webhook は 400（署名エラー）になる。そのときは値を見直す。新しい Checkout は作らない。
+   - QA が終わったら `stripe listen` を止める。
 
 ### 期間の終わり（`current_period_end`）について
 stripe-ruby 19.3.1 は API の版を `2026-06-24.dahlia` に固定している。この版の Subscription には `current_period_end` が無い（各 item にある）。#654 より前のコードでは、`checkout.session.completed` の時点では空で保存され、そのあとの `invoice.payment_succeeded` が請求書の明細から埋めることがある。つまり「必ず空」とも「必ず入る」とも言えない。**#654 の上で QA を行い、保存された値を実際に見て判定する。**`premium` の判定には使っていない。
