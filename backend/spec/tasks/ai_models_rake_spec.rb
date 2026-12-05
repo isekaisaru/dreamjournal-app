@@ -58,3 +58,19 @@ RSpec.describe AiModelComparison do
     expect(out.string).not_to include(AiModelComparison::SYNTHETIC_DREAMS.first)
   end
 end
+
+RSpec.describe "ai:model_status" do
+  before(:all) do
+    Rails.application.load_tasks if Rake::Task.tasks.empty?
+  end
+
+  after { Rake::Task["ai:model_status"].reenable }
+
+  it "OpenAI を呼ばずに、モデルと終了日を表示する" do
+    expect(OpenAI::Client).not_to receive(:new)
+    allow($openai_client).to receive(:chat).and_raise("呼ばれてはいけない") if $openai_client
+
+    expect { Rake::Task["ai:model_status"].invoke }.to output(/chat\s+\S+/).to_stdout
+  end
+end
+
