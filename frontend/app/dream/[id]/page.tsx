@@ -20,6 +20,10 @@ import { MorpheusGuideDetail } from "@/app/components/MorpheusGuide";
 import StreamingAnalysis from "@/app/components/StreamingAnalysis";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import {
+  isAnalysisFailed,
+  isAudioPlaceholderContent,
+} from "@/lib/dreamAnalysisStatus";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -44,6 +48,9 @@ function getDreamDetailCopy(ageGroup: AgeGroup | undefined) {
         imageGenerating: "かいています...",
         imagePremiumOnly: "ゆめのえは プレミアムで かけるよ",
         imagePremiumLink: "プレミアムを みる",
+        analysisFailedTitle: "ゆめうらないが できなかったよ",
+        analysisFailedBody:
+          "いまは AIが うまく うごいていないみたい。ごめんね。じかんを おいてから ためしてね。",
       };
     case "preteen":
       return {
@@ -56,6 +63,9 @@ function getDreamDetailCopy(ageGroup: AgeGroup | undefined) {
         imageGenerating: "生成中...",
         imagePremiumOnly: "夢のイラストはプレミアムプランで描けます",
         imagePremiumLink: "プレミアムを見る",
+        analysisFailedTitle: "夢の分析ができませんでした",
+        analysisFailedBody:
+          "いまはAIがうまく動いていないようです。時間をおいてから、ためしてください。",
       };
     case "teen":
     case "adult":
@@ -70,6 +80,9 @@ function getDreamDetailCopy(ageGroup: AgeGroup | undefined) {
         imageGenerating: "生成中...",
         imagePremiumOnly: "夢の画像生成はプレミアムプランの機能です",
         imagePremiumLink: "プレミアムを見る",
+        analysisFailedTitle: "AI分析を完了できませんでした",
+        analysisFailedBody:
+          "AI機能が一時的に利用できない可能性があります。しばらく時間をおいてからお試しください。",
       };
   }
 }
@@ -351,6 +364,11 @@ function DreamDetailContent({ dreamId }: { dreamId: string }) {
   const displayTags = aiEmotionTags.length > 0 ? aiEmotionTags : dbEmotionTags;
   const analysisText =
     dream.analysis_json?.analysis || dream.analysis_json?.text || "";
+  // 分析が失敗した夢。analysis_json.error（サーバーの文言）は出さず、固定文言で知らせる。
+  // 音声の夢は本文が仮の文（音声解析中...）のまま残るので、失敗時はその本文を隠す（データは変えない）
+  const analysisFailed = isAnalysisFailed(dream);
+  const hideContent =
+    analysisFailed && isAudioPlaceholderContent(dream.content);
 
   return (
     <div className="min-h-screen px-4 pb-8 pt-0 text-foreground md:mx-auto md:max-w-3xl md:px-12 md:py-8">
@@ -409,7 +427,7 @@ function DreamDetailContent({ dreamId }: { dreamId: string }) {
       )}
 
       {/* 夢の内容 */}
-      {dream.content && dream.content !== dream.title && (
+      {!hideContent && dream.content && dream.content !== dream.title && (
         <div className="bg-card border border-border rounded-xl p-5 mb-6">
           <p className="text-sm font-semibold text-muted-foreground mb-2">
             {copy.content}
@@ -417,6 +435,18 @@ function DreamDetailContent({ dreamId }: { dreamId: string }) {
           <p className="text-foreground leading-relaxed whitespace-pre-wrap">
             {dream.content}
           </p>
+        </div>
+      )}
+
+      {/* 分析の失敗（固定文言だけ） */}
+      {analysisFailed && (
+        <div
+          role="status"
+          data-testid="analysis-failed-notice"
+          className="mb-6 rounded-xl border border-rose-300/50 bg-rose-500/10 p-5"
+        >
+          <p className="font-semibold text-foreground">{copy.analysisFailedTitle}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{copy.analysisFailedBody}</p>
         </div>
       )}
 
