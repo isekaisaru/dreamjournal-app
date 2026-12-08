@@ -9,7 +9,7 @@ gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 gem "pg", "~> 1.7"
 
 # Puma as the web server
-gem "puma", "~> 8.0"
+gem "puma", "~> 8.1"
 
 # JavaScript with ESM import maps
 gem "importmap-rails"
