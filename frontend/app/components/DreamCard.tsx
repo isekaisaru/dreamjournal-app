@@ -1,12 +1,17 @@
 import React from "react";
 import { Dream } from "@/app/types";
 import Link from "next/link";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
 import {
   EmotionTag,
   getChildFriendlyEmotionLabel,
   getEmotionTone,
 } from "./EmotionTag";
+import {
+  ANALYSIS_FAILED_CARD_COPY,
+  isAnalysisFailed,
+  isAudioPlaceholderContent,
+} from "@/lib/dreamAnalysisStatus";
 
 function formatDate(dateInput: string | number | Date | undefined): string {
   if (!dateInput) return "";
@@ -27,6 +32,11 @@ type DreamCardProps = {
 const DreamCard = ({ dream }: DreamCardProps) => {
   // タイトルと本文が完全に一致する場合は本文を隠す（スッキリさせる）
   const isContentDuplicate = dream.title === dream.content;
+  // 分析が失敗した夢。音声の夢は本文が仮の文（音声解析中...）のまま残るので、
+  // 「解析中」に見えないよう、仮の文の代わりに失敗の固定文言を出す
+  const analysisFailed = isAnalysisFailed(dream);
+  const showFailedPlaceholder =
+    analysisFailed && isAudioPlaceholderContent(dream.content);
   const emotionLabels =
     dream.analysis_json?.emotion_tags && dream.analysis_json.emotion_tags.length > 0
       ? Array.from(
@@ -118,6 +128,15 @@ const DreamCard = ({ dream }: DreamCardProps) => {
                   </div>
                 </div>
               )}
+              {analysisFailed && (
+                <span
+                  data-testid="analysis-failed-badge"
+                  className="flex shrink-0 items-center gap-1 rounded-full border border-rose-200/60 bg-rose-100/80 px-2 py-0.5 text-[10px] font-bold text-rose-700"
+                >
+                  <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                  {ANALYSIS_FAILED_CARD_COPY.badge}
+                </span>
+              )}
             </div>
             <h2 className="text-lg font-bold leading-tight group-hover:text-primary transition-colors line-clamp-2">
               {dream.title}
@@ -125,10 +144,17 @@ const DreamCard = ({ dream }: DreamCardProps) => {
           </div>
 
           {/* Body: Content (Hidden if duplicate) */}
-          {!isContentDuplicate && dream.content && (
+          {showFailedPlaceholder ? (
             <p className="text-sm text-muted-foreground/90 leading-relaxed line-clamp-3 mb-4">
-              {dream.content}
+              {ANALYSIS_FAILED_CARD_COPY.placeholderReplacement}
             </p>
+          ) : (
+            !isContentDuplicate &&
+            dream.content && (
+              <p className="text-sm text-muted-foreground/90 leading-relaxed line-clamp-3 mb-4">
+                {dream.content}
+              </p>
+            )
           )}
 
           {/* Footer: Emotions & Action */}
