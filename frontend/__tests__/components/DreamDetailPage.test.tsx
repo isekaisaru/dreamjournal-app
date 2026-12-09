@@ -841,3 +841,73 @@ describe("DreamDetailPage: 保存の二重送信（呼び出し元の挙動）",
     expect(screen.queryByText("DreamForm")).toBeNull();
   });
 });
+
+describe("DreamDetailPage: 分析の状態ごとの表示", () => {
+  const PLACEHOLDER = "音声解析中...";
+  const baseDream = {
+    id: 75,
+    title: "音声記録 2026/12/09 04:35",
+    created_at: "2026-12-08T19:35:28.000Z",
+    updated_at: "2026-12-08T19:35:28.000Z",
+    userId: 1,
+    emotions: [],
+  };
+
+  function renderWithDream(dream: Record<string, unknown>) {
+    useDream.mockReturnValue({
+      dream: { ...baseDream, ...dream },
+      error: null,
+      isLoading: false,
+      isUpdating: false,
+      updateDream: jest.fn(),
+      deleteDream: jest.fn(),
+    });
+    render(<DreamDetailPage params={{ id: "75" } as never} />);
+  }
+
+  it("pending: 失敗の案内は出さない", () => {
+    renderWithDream({ content: PLACEHOLDER, analysis_status: "pending" });
+
+    expect(screen.queryByTestId("analysis-failed-notice")).toBeNull();
+    expect(screen.getByText(PLACEHOLDER)).toBeTruthy();
+  });
+
+  it("done: 分析結果を出し、失敗の案内は出さない", () => {
+    renderWithDream({
+      content: "そらを とんだ ゆめ",
+      analysis_status: "done",
+      analysis_json: { analysis: "たのしい うらない", emotion_tags: [] },
+    });
+
+    expect(screen.getByText("たのしい うらない")).toBeTruthy();
+    expect(screen.queryByTestId("analysis-failed-notice")).toBeNull();
+  });
+
+  it("failed（既存の音声の失敗データ）: 仮の文を隠し、固定文言だけを出す（サーバーの error は出さない）", () => {
+    const serverError = "サーバーが返した失敗の文言（画面には出さない）";
+    renderWithDream({
+      content: PLACEHOLDER,
+      analysis_status: "failed",
+      analysis_json: { error: serverError },
+    });
+
+    const notice = screen.getByTestId("analysis-failed-notice");
+    expect(within(notice).getByText("ゆめうらないが できなかったよ")).toBeTruthy();
+    expect(screen.queryByText(PLACEHOLDER)).toBeNull();
+    expect(screen.queryByText(serverError)).toBeNull();
+    // API 障害のあいだに録音のやり直しをせかさない
+    expect(notice.textContent).not.toMatch(/ろくおん|録音|もういちど|もう一度/);
+  });
+
+  it("failed（文字の夢）: 利用者の本文はそのまま出し、失敗の案内を足す", () => {
+    renderWithDream({
+      title: "うみの ゆめ",
+      content: "うみで およいだ",
+      analysis_status: "failed",
+      analysis_json: { error: "x" },
+    });
+
+    expect(screen.getByText("うみで およいだ")).toBeTruthy();
+    expect(screen.getByTestId("analysis-failed-notice")).toBeTruthy();
+  });
+});
