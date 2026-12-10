@@ -169,4 +169,66 @@ RSpec.describe 'Dreams API の応答キー', type: :request do
 
     include_examples '分析依頼の内部管理列を含まない'
   end
+
+  # A1a-2: 列が実在して値が入っていても（A1b 以降の状態）、どの経路にも出ないこと。
+  describe '分析依頼の4列に値が入っているとき' do
+    let!(:dream) { create(:dream, user: user, created_at: Time.zone.parse('2025-05-10 12:00:00')) }
+    let(:secret_token) { 'c0ffee00-0000-4000-8000-00000000beef' }
+
+    before do
+      expect(Dream.column_names).to include(*Dream::ANALYSIS_REQUEST_COLUMNS)
+      dream.update_columns(
+        analysis_request_id: '11111111-2222-4333-8444-555555555555',
+        analysis_requested_at: Time.current,
+        analysis_claim_token: secret_token,
+        analysis_claimed_at: Time.current
+      )
+    end
+
+    it 'PUT（分析結果だけの更新）の応答に出ない' do
+      authenticated_put("/dreams/#{dream.id}", user, params: { dream: { analysis_status: 'done' } })
+      expect(response).to have_http_status(:ok)
+      expect(json.keys).to match_array(write_response_keys)
+      expect(response.body).not_to include(secret_token)
+    end
+
+    it 'PUT（利用者の編集）の応答に出ない' do
+      authenticated_put(
+        "/dreams/#{dream.id}",
+        user,
+        params: { dream: { title: '新', content: '新しい本文' }, expected_edit_version: dream.edit_version }
+      )
+      expect(response).to have_http_status(:ok)
+      expect(json.keys).to match_array(write_response_keys)
+      expect(response.body).not_to include(secret_token)
+    end
+
+    it 'PUT で4列を送っても書き込めない（strong parameters で落ちる）' do
+      authenticated_put(
+        "/dreams/#{dream.id}",
+        user,
+        params: { dream: { analysis_status: 'done', analysis_claim_token: '99999999-9999-4999-8999-999999999999' } }
+      )
+      expect(response).to have_http_status(:ok)
+      expect(dream.reload.analysis_claim_token).to eq(secret_token)
+    end
+
+    it 'GET /dreams/:id に出ない' do
+      authenticated_get("/dreams/#{dream.id}", user)
+      expect(response.body).not_to include(secret_token)
+      expect(json.keys & Dream::ANALYSIS_REQUEST_COLUMNS).to be_empty
+    end
+
+    it 'GET /dreams に出ない' do
+      authenticated_get('/dreams', user)
+      expect(response.body).not_to include(secret_token)
+      expect(json.flat_map(&:keys) & Dream::ANALYSIS_REQUEST_COLUMNS).to be_empty
+    end
+
+    it 'GET /dreams/month に出ない' do
+      authenticated_get('/dreams/month/2025-05', user)
+      expect(response.body).not_to include(secret_token)
+      expect(json.flat_map(&:keys) & Dream::ANALYSIS_REQUEST_COLUMNS).to be_empty
+    end
+  end
 end

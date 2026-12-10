@@ -39,7 +39,10 @@ class AnalyzeDreamJob < ApplicationJob
     job.send(:retries_exhausted, error)
   end
 
-  def perform(dream_id, mode: nil, reservation: nil)
+  # request_id は A1b（分析依頼の ID で実行権を確かめる）のために先に受け取れるようにしておく引数。
+  # A1a では使わない。古い形のジョブ（request_id なし）も、新しい形のジョブも同じように動く。
+  # 呼び出し側（audio_dreams_controller / dreams#analyze）から渡すのは A1b から。
+  def perform(dream_id, mode: nil, reservation: nil, request_id: nil)
     @reservation = AudioUsageQuota::Reservation.from_h(reservation)
     # 前の試行で時間切れがあったか（リトライのジョブ引数で引き継ぐ）
     @outcome_unknown = reservation.is_a?(Hash) && reservation.transform_keys(&:to_s)[OUTCOME_UNKNOWN_KEY] == true

@@ -160,4 +160,82 @@ RSpec.describe AnalyzeDreamJob, type: :job do
       expect(Dream.exists?(dream.id)).to be(false)
     end
   end
+
+  # A1a-2: A1b のために request_id を受け取れるようにしただけで、動きは変えない。
+  describe "未使用の引数 request_id（A1a-2）" do
+    include ActiveJob::TestHelper
+
+    let!(:dream) { create(:dream, user: user, content: "そらをとぶゆめをみた。") }
+    let(:analysis) { { analysis: "そらをとぶ夢は自由の象徴です。", emotion_tags: ["たのしい"] } }
+    let(:request_id) { "0b8c1f8e-6f7e-4c1a-9d3a-2a4f5b6c7d8e" }
+
+    around do |example|
+      original = ActiveJob::Base.queue_adapter
+      ActiveJob::Base.queue_adapter = :test
+      example.run
+    ensure
+      ActiveJob::Base.queue_adapter = original
+    end
+
+    def analysis_request_values(dream)
+      dream.reload.attributes.slice(*Dream::ANALYSIS_REQUEST_COLUMNS).values
+    end
+
+    it "request_id を渡しても渡さなくても、同じ結果で AI 呼び出しは1回ずつ" do
+      other = create(:dream, user: user, content: "そらをとぶゆめをみた。")
+      allow(DreamAnalysisService).to receive(:analyze).and_return(analysis)
+
+      described_class.new.perform(dream.id, mode: AnalyzeDreamJob::MODE_TEXT)
+      described_class.new.perform(other.id, mode: AnalyzeDreamJob::MODE_TEXT, request_id: request_id)
+
+      expect(DreamAnalysisService).to have_received(:analyze).twice
+      [dream, other].each do |d|
+        d.reload
+        expect(d.analysis_status).to eq("done")
+        expect(d.analysis_json).to include("analysis" => "そらをとぶ夢は自由の象徴です。")
+      end
+    end
+
+    it "A1a では依頼の4列を読み書きしない（すべて NULL のまま）" do
+      allow(DreamAnalysisService).to receive(:analyze).and_return(analysis)
+
+      described_class.new.perform(dream.id, mode: AnalyzeDreamJob::MODE_TEXT, request_id: request_id)
+
+      expect(dream.reload.analysis_status).to eq("done")
+      expect(analysis_request_values(dream)).to all(be_nil)
+    end
+
+    it "古い形のジョブ（位置引数だけ・mode なし）もそのまま動く" do
+      allow(DreamAnalysisService).to receive(:analyze).and_return(analysis)
+
+      perform_enqueued_jobs { described_class.perform_later(dream.id) }
+
+      expect(DreamAnalysisService).to have_received(:analyze).once
+      expect(dream.reload.analysis_status).to eq("done")
+    end
+
+    it "ActiveJob のリトライを通しても request_id は引き継がれ、2回失敗して3回目に成功する" do
+      calls = 0
+      allow(DreamAnalysisService).to receive(:analyze) do
+        calls += 1
+        raise StandardError, "x" if calls < 3
+
+        analysis
+      end
+      seen_request_ids = []
+      allow_any_instance_of(described_class).to receive(:perform).and_wrap_original do |original, *args, **kwargs|
+        seen_request_ids << kwargs[:request_id]
+        original.call(*args, **kwargs)
+      end
+
+      perform_enqueued_jobs do
+        described_class.perform_later(dream.id, mode: AnalyzeDreamJob::MODE_TEXT, request_id: request_id)
+      end
+
+      expect(calls).to eq(3)
+      expect(seen_request_ids).to eq([request_id] * 3)
+      expect(dream.reload.analysis_status).to eq("done")
+      expect(analysis_request_values(dream)).to all(be_nil)
+    end
+  end
 end
