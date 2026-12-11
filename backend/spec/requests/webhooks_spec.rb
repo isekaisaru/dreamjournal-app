@@ -549,6 +549,10 @@ RSpec.describe 'Webhooks API', type: :request do
               status: 'active'
             )
             allow(Stripe::Subscription).to receive(:cancel)
+            # 退会時に顧客IDから Checkout・購読の一覧も見る版（#661）でも、外部 API を呼ばずに通るようにする。
+            empty_stripe_list = Stripe::ListObject.construct_from(object: 'list', data: [], has_more: false)
+            allow(Stripe::Checkout::Session).to receive(:list).and_return(empty_stripe_list)
+            allow(Stripe::Subscription).to receive(:list).and_return(empty_stripe_list)
             SubscriptionCanceler.new(user).call
             user.destroy!
 
