@@ -174,6 +174,15 @@ RSpec.describe 'Dreams API の応答キー', type: :request do
   describe '分析依頼の4列に値が入っているとき' do
     let!(:dream) { create(:dream, user: user, created_at: Time.zone.parse('2025-05-10 12:00:00')) }
     let(:secret_token) { 'c0ffee00-0000-4000-8000-00000000beef' }
+    # 利用者が API に送り込もうとする偽の値（strong parameters で落ちるはず）
+    let(:forged_request_columns) do
+      {
+        analysis_request_id: '99999999-9999-4999-8999-999999999991',
+        analysis_requested_at: '2030-01-01T00:00:00Z',
+        analysis_claim_token: '99999999-9999-4999-8999-999999999992',
+        analysis_claimed_at: '2030-01-01T00:00:00Z'
+      }
+    end
 
     before do
       expect(Dream.column_names).to include(*Dream::ANALYSIS_REQUEST_COLUMNS)
@@ -213,6 +222,47 @@ RSpec.describe 'Dreams API の応答キー', type: :request do
       expect(dream.reload.analysis_claim_token).to eq(secret_token)
     end
 
+    it 'PUT で4列すべてを送っても、どれも書き換わらない' do
+      before_put = dream.reload.attributes.slice(*Dream::ANALYSIS_REQUEST_COLUMNS)
+      expect(before_put['analysis_claim_token']).to eq(secret_token)
+      authenticated_put(
+        "/dreams/#{dream.id}",
+        user,
+        params: { dream: { analysis_status: 'done' }.merge(forged_request_columns) }
+      )
+      expect(response).to have_http_status(:ok)
+      expect(dream.reload.attributes.slice(*Dream::ANALYSIS_REQUEST_COLUMNS)).to eq(before_put)
+    end
+
+    it 'POST で4列を送っても、新しい夢には入らない（すべて NULL のまま）' do
+      authenticated_post(
+        '/dreams',
+        user,
+        params: { dream: { title: '題', content: '本文' }.merge(forged_request_columns) }
+      )
+      expect(response).to have_http_status(:created)
+      created = Dream.find(json['id'])
+      expect(created.attributes.slice(*Dream::ANALYSIS_REQUEST_COLUMNS).values).to all(be_nil)
+      expect(response.body).not_to include(forged_request_columns[:analysis_claim_token])
+    end
+
+    it '版の不一致（409）の応答にも出ない' do
+      authenticated_put(
+        "/dreams/#{dream.id}",
+        user,
+        params: { dream: { title: '新', content: '新しい本文' }, expected_edit_version: dream.edit_version + 1 }
+      )
+      expect(response).to have_http_status(:conflict)
+      expect(response.body).not_to include(secret_token)
+      expect(json['current'].keys & Dream::ANALYSIS_REQUEST_COLUMNS).to be_empty
+    end
+
+    it 'GET /dreams/:id/analysis に出ない' do
+      authenticated_get("/dreams/#{dream.id}/analysis", user)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include(secret_token)
+    end
+
     it 'GET /dreams/:id に出ない' do
       authenticated_get("/dreams/#{dream.id}", user)
       expect(response.body).not_to include(secret_token)
@@ -230,5 +280,13 @@ RSpec.describe 'Dreams API の応答キー', type: :request do
       expect(response.body).not_to include(secret_token)
       expect(json.flat_map(&:keys) & Dream::ANALYSIS_REQUEST_COLUMNS).to be_empty
     end
+  end
+
+  # 実行権（analysis_claim_token）がリクエストに紛れ込んでも、Rails のログ（Parameters の行）に値を出さない。
+  # filter_parameters の :token は部分一致なので analysis_claim_token も伏せられる。この前提を固定する。
+  it 'ログの params フィルタで analysis_claim_token の値が伏せられる' do
+    filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    filtered = filter.filter('dream' => { 'analysis_claim_token' => 'c0ffee00-0000-4000-8000-00000000beef' })
+    expect(filtered['dream']['analysis_claim_token']).to eq('[FILTERED]')
   end
 end
