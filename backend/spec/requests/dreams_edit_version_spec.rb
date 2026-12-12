@@ -171,7 +171,7 @@ RSpec.describe 'PUT /dreams/:id の版番号', type: :request do
     end
   end
 
-  it '他人の夢は版番号が正しくても403のまま' do
+  it '他人の夢は版番号が正しくても404のまま' do
     other_dream = create(:dream, user: create(:user))
 
     put "/dreams/#{other_dream.id}",
@@ -179,7 +179,7 @@ RSpec.describe 'PUT /dreams/:id の版番号', type: :request do
         headers: headers,
         as: :json
 
-    expect(response).to have_http_status(:forbidden)
+    expect(response).to have_http_status(:not_found)
     expect(other_dream.reload.title).not_to eq('奪う')
   end
 end
