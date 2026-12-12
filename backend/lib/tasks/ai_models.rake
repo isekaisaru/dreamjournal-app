@@ -13,3 +13,15 @@ namespace :ai do
     AiModelComparison.new(client: $openai_client, models: models, efforts: efforts, runs: runs).call
   end
 end
+
+namespace :ai do
+  desc "今のAIモデルと、公式の提供終了日までの日数を表示する（OpenAI は呼ばない。本番でも安全）。例: bin/rails ai:model_status"
+  task model_status: :environment do
+    OpenAiModels.model_status.each do |row|
+      shutdown = row[:shutdown_on] ? "#{row[:shutdown_on]} 終了（あと#{row[:days_left]}日）→ 後継 #{row[:replacement]}" : "終了予定の登録なし"
+      puts "#{row[:role].to_s.ljust(10)} #{row[:model].ljust(24)} #{shutdown}"
+    end
+    warnings = OpenAiModels.shutdown_warnings
+    puts(warnings.empty? ? "警告なし" : warnings)
+  end
+end
