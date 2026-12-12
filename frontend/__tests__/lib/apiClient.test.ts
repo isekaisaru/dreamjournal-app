@@ -298,3 +298,112 @@ describe("clientLogin cold-start retry", () => {
     expect(onColdStartRetry).toHaveBeenCalledTimes(1);
   });
 });
+
+// バックエンドは refresh のたびにリフレッシュトークンを置き換える（古いものは 401）。
+// 裏の /auth/verify とページのデータ取得が同時に 401 を受け取っても、
+// refresh は1回だけにして、どちらも成功させる（誤ってログアウト扱いにしない）。
+describe("apiFetch concurrent token refresh", () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
+  });
+
+  function jsonResponse(status: number, body: unknown = {}): Response {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      text: jest.fn<() => Promise<string>>().mockResolvedValue(JSON.stringify(body)),
+      json: jest.fn<() => Promise<unknown>>().mockResolvedValue(body),
+    } as unknown as Response;
+  }
+
+  function setupRotatingBackend() {
+    let tokenRefreshed = false;
+    let refreshCalls = 0;
+    let releaseRefresh: () => void = () => {};
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+
+    const fetchMock = jest.fn<FetchFn>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/auth/refresh")) {
+        refreshCalls += 1;
+        // 2回目以降は「すでに置き換えられた古いトークン」なので 401
+        if (refreshCalls > 1) return jsonResponse(401);
+        await refreshGate;
+        tokenRefreshed = true;
+        return jsonResponse(200);
+      }
+      if (!tokenRefreshed) return jsonResponse(401);
+      if (url.includes("/auth/verify")) return jsonResponse(200, { user: { id: 1 } });
+      return jsonResponse(200, []);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    return {
+      fetchMock,
+      releaseRefresh: () => releaseRefresh(),
+      refreshCalls: () => refreshCalls,
+    };
+  }
+
+  it("同時に 401 を受け取っても refresh は1回だけで、両方のリクエストが成功する", async () => {
+    const backend = setupRotatingBackend();
+
+    const verify = apiFetch<{ user: { id: number } }>("/auth/verify");
+    const dreams = apiFetch<unknown[]>("/dreams");
+
+    // 両方が 401 を受け取り、refresh を待っている状態にしてから refresh を返す
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    backend.releaseRefresh();
+
+    await expect(verify).resolves.toEqual({ user: { id: 1 } });
+    await expect(dreams).resolves.toEqual([]);
+    expect(backend.refreshCalls()).toBe(1);
+  });
+
+  it("refresh が終わったあとの 401 では、もう一度 refresh できる", async () => {
+    const fetchMock = jest
+      .fn<FetchFn>()
+      .mockResolvedValueOnce(jsonResponse(401))
+      .mockResolvedValueOnce(jsonResponse(200))
+      .mockResolvedValueOnce(jsonResponse(200, []))
+      .mockResolvedValueOnce(jsonResponse(401))
+      .mockResolvedValueOnce(jsonResponse(200))
+      .mockResolvedValueOnce(jsonResponse(200, []));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(apiFetch("/dreams")).resolves.toEqual([]);
+    await expect(apiFetch("/dreams")).resolves.toEqual([]);
+
+    const refreshCount = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("/auth/refresh")
+    ).length;
+    expect(refreshCount).toBe(2);
+  });
+
+  it("まとめた refresh が 503 なら、待っていた全員が 503 で失敗する（401 にしない）", async () => {
+    const fetchMock = jest.fn<FetchFn>().mockImplementation(async (input) => {
+      if (String(input).includes("/auth/refresh")) return jsonResponse(503);
+      return jsonResponse(401);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const results = await Promise.allSettled([
+      apiFetch("/auth/verify"),
+      apiFetch("/dreams"),
+    ]);
+
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    for (const r of results) {
+      expect((r as PromiseRejectedResult).reason.status).toBe(503);
+    }
+    const refreshCount = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("/auth/refresh")
+    ).length;
+    expect(refreshCount).toBe(1);
+  });
+});

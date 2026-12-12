@@ -103,6 +103,45 @@ async function fetchWithTimeout(
   }
 }
 
+type RefreshResult = { ok: boolean; status: number };
+
+// 同時に走っている /auth/refresh（ブラウザのタブ内で1本だけ）
+let inFlightRefresh: Promise<RefreshResult> | null = null;
+
+/**
+ * アクセストークンの更新を、同時に何本 401 が返ってきても1回にまとめる。
+ *
+ * バックエンドは refresh のたびにリフレッシュトークンを新しいものに置き換える
+ * （古いものは使えなくなる）。画面移動のときは「裏の /auth/verify」と
+ * 「ページのデータ取得」が同時に 401 を受け取ることがあり、それぞれが
+ * refresh すると、後から送った方は古いトークンで 401 になり、
+ * 本当はログイン中なのにログアウト扱いになってしまう。
+ * 実行中の refresh があれば、その結果を待って使い回す。
+ *
+ * 呼び出し元の AbortSignal はつながない（1つのページが離れて中断しても、
+ * 同じ refresh を待つほかの呼び出しまで巻き込まないため）。タイムアウトは効く。
+ */
+function refreshAccessTokenOnce(): Promise<RefreshResult> {
+  if (!inFlightRefresh) {
+    inFlightRefresh = fetchWithTimeout(
+      createApiUrl("/auth/refresh"),
+      {
+        method: "POST",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      },
+      resolveTimeoutMs("/auth/refresh"),
+      "/auth/refresh"
+    )
+      .then((res) => ({ ok: res.ok, status: res.status }))
+      .finally(() => {
+        inFlightRefresh = null;
+      });
+  }
+  return inFlightRefresh;
+}
+
 export async function apiFetch<T>(
   endpoint: string,
   options: ApiFetchOptions = {}
@@ -159,18 +198,7 @@ export async function apiFetch<T>(
   // 401 を受け取ったとき、login/logout/refresh 以外なら refresh を試みて1回だけリトライする。
   // /auth/verify や /auth/me でも access_token 期限切れから復旧できるようにする。
   if (response.status === 401 && shouldAttemptTokenRefresh(endpoint, isServer)) {
-    const refreshRes = await fetchWithTimeout(
-      createApiUrl("/auth/refresh"),
-      {
-        method: "POST",
-        credentials: "include",
-        headers: { Accept: "application/json" },
-        cache: "no-store",
-        signal: fetchOptions.signal,
-      },
-      resolveTimeoutMs("/auth/refresh"),
-      "/auth/refresh"
-    );
+    const refreshRes = await refreshAccessTokenOnce();
 
     if (refreshRes.ok) {
       // 新しいアクセストークンが Cookie にセットされたので元のリクエストをリトライ

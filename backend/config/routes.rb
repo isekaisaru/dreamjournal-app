@@ -22,6 +22,7 @@ Rails.application.routes.draw do
       post :preview_analysis
       get :my_dreams
       get :statuses # 一括ステータス取得用
+      get :pending_ids # 分析待ちの夢の id だけ（画面の見守り用）
       get :image_quota    # 画像生成残数
       get :analysis_quota # 月次AI分析残数
       # /dreams/month/2023-05 のような形式でアクセス
