@@ -186,6 +186,11 @@
     0%, 100% { transform: translate(-50%, -50%); }
     50%      { transform: translate(-50%, calc(-50% - 4px)); }
   }
+  /* いちばん新しい実をやさしく明滅させる（reduced motion 時は付けない） */
+  @keyframes forest-fruit-new {
+    0%, 100% { filter: brightness(1); }
+    50%      { filter: brightness(1.45); }
+  }
   @keyframes forest-pop {
     0%   { transform: translateX(-50%) scale(0.75); opacity: 0; }
     100% { transform: translateX(-50%) scale(1);    opacity: 1; }

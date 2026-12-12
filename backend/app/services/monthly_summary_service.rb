@@ -57,7 +57,8 @@ class MonthlySummaryService
           { role: 'user', content: prompt }
         ],
         temperature: 0.8,
-        max_tokens: 400
+        max_tokens: 400,
+        schema: OpenAiModels::Schemas::MONTHLY_SUMMARY
       ))
     end
     OpenAiModels.log_usage(feature: :monthly_summary, model: model, response: response, duration_ms: duration_ms)
