@@ -8,9 +8,9 @@ const resolutions = packageJson.resolutions || {};
 const exactOrBoundedSemver = /^(?:\^|~)?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 
 const policies = {
-  glob: { major: 13 },
+  glob: { major: 14 },
   "js-yaml": { major: 4 },
-  minimatch: { major: 10 },
+  minimatch: { major: 11 },
   "test-exclude": { major: 7 },
   rollup: { major: 4 },
   flatted: { major: 3 },

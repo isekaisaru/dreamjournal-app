@@ -12,7 +12,7 @@
 | 変数 | 既定 | 意味 |
 |---|---|---|
 | `OPENAI_CHAT_MODEL` | `gpt-4o-mini` | チャットのモデル。`gpt-6-luna` にすると推論モデル用の引数に自動で変わる |
-| `OPENAI_REASONING_EFFORT` | `low` | 推論の深さ（`none` / `minimal` / `low` / `medium` / `high`）。推論モデルのときだけ使う |
+| `OPENAI_REASONING_EFFORT` | `low` | 推論の深さ（`none` / `low` / `medium` / `high`）。推論モデルのときだけ使う。`minimal`・`xhigh`・`max` は受け付けず `low` に戻す |
 | `OPENAI_MAX_COMPLETION_TOKENS` | `2000` | 推論モデルの出力枠（推論トークン＋本文）。200〜16000 |
 | `OPENAI_TRANSCRIBE_MODEL` | `whisper-1` | 書き起こしのモデル。`gpt-transcribe` にすると `languages: ["ja"]` で送る |
 
@@ -31,10 +31,24 @@
 | 言語 | `language: "ja"` | `languages: ["ja"]`（`language` は送らない） |
 | 形式 | `response_format: "json"` | 同じ |
 
-### 公式ページとの照合（2026-11-30、実 API は呼んでいない）
-- 確認済み: `max_tokens` は非推奨で `max_completion_tokens` が後継。gpt-6-luna の `reasoning_effort` は none / low / medium（既定）/ high / xhigh / max。`languages` は gpt-transcribe 用の配列
-- 注意: 汎用の一覧にある `minimal` は gpt-6-luna のページに無い。`OPENAI_REASONING_EFFORT=minimal` は設定しない（既定の low を使う）
-- 未確認（ページに記載なし）: gpt-6-luna の `response_format: json_object`、推論モデルでの temperature の扱い、gpt-transcribe の `response_format: "json"`。開発環境の比較テスト（承認後）で最初に確かめる。失敗したら 4. 復旧 の手順で戻す
+### 公式ページとの照合（2026-12-03 更新、実 API は呼んでいない）
+出典: [Deprecations](https://developers.openai.com/api/docs/deprecations) / [gpt-6-luna](https://developers.openai.com/api/docs/models/gpt-6-luna) / [gpt-transcribe](https://developers.openai.com/api/docs/models/gpt-transcribe) / [gpt-4o-mini](https://developers.openai.com/api/docs/models/gpt-4o-mini) / [whisper-1](https://developers.openai.com/api/docs/models/whisper-1)
+
+| | 今 | 後継 |
+|---|---|---|
+| チャット | gpt-4o-mini: 入力 $0.15 / 出力 $0.60（1M トークン）、出力上限 16,384 | gpt-6-luna: 入力 $0.10 / キャッシュ $0.01 / 出力 $0.50、出力上限 128,000、Chat Completions 対応、structured outputs 対応 |
+| 書き起こし | whisper-1: $0.006 / 分 | gpt-transcribe: $0.0045 / 分（約25%安い）、`/v1/audio/transcriptions` 対応 |
+
+- 確認済み: 終了日は gpt-4o-mini-2024-07-18 が 2027-01-14（後継 gpt-6-luna）、whisper-1 が 2027-02-26（後継 gpt-transcribe か gpt-live-transcribe）。gpt-6-luna・gpt-transcribe・gpt-image-2.6-flare は終了予定に載っていない
+- 確認済み: gpt-6-luna の `reasoning_effort` は none / low / medium（既定）/ high / xhigh / max。`minimal` は無いので、コードは受け付けない（2026-12-03 修正）
+- 注意: 推論トークンは出力料金で数える。単価は安くても、推論が長いと 1回あたりは gpt-4o-mini より高くなりうる → 比較テストの「1000回あたり」で判断する
+- 未確認（ページに記載なし）: gpt-6-luna の `response_format: json_object`（structured outputs は対応と記載）、gpt-6-luna での temperature の扱い、gpt-transcribe の `response_format: "json"` と `language` の扱い。開発環境の比較テスト（承認後）で最初に確かめる
+- 未確認: 別名 `gpt-4o-mini`（日付なし）の終了日は表に無い。中身が 2024-07-18 版なので、同じ 2027-01-14 に止まる前提で動く
+
+### 終了日の見張り（API は呼ばない）
+- `bin/rails ai:model_status` で、今のモデル・終了日・残り日数・後継を表示（本番でも安全）
+- 起動のたびに、終了 45日前から `[ai_model] ... 提供終了します（あと N日）` を WARN で出す（Render › Logs で `[ai_model]` を検索）。2026-12-03 時点で gpt-4o-mini が対象
+- 終了日は `OpenAiModels::SHUTDOWN_SCHEDULE`。公式に新しい日付が出たらここに足す
 
 ## 2. 切り替える前（開発環境）
 
