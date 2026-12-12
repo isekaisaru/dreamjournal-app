@@ -77,6 +77,14 @@ function getInitialAuthStatus(pathname: string | null): AuthStatus {
   return shouldVerifyPath(pathname) ? "checking" : "unauthenticated";
 }
 
+// verify の結果が前と同じ中身なら、同じオブジェクトを使い続ける。
+// 画面移動のたびに新しい user オブジェクトを作ると、user に依存する
+// useEffect がむだに走り、API の取り直しが起きるため。
+function isSameUser(a: User | null, b: User): boolean {
+  if (!a) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const router = useRouter();
   const pathname = usePathname();
@@ -95,6 +103,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   // isLoggedInは後方互換性のために残す
   const isLoggedIn = authStatus === "authenticated";
+
+  // 画面移動の時点で「ログイン済み」だったかを、描画を待たずに知るための印。
+  // ログイン済みなら verify を裏で行い、authStatus を "checking" に戻さない。
+  // 下の認証チェックより先に宣言する（layout effect は宣言順に走る）。
+  const authStatusRef = useRef<AuthStatus>(authStatus);
+  useLayoutEffect(() => {
+    authStatusRef.current = authStatus;
+  }, [authStatus]);
 
   // pathname 変化ごとにリセットされるリトライカウンター・タイマー
   const retryCountRef = useRef(0);
@@ -120,7 +136,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       };
     }
 
-    setAuthStatus("checking");
+    // すでにログイン済みの状態で画面を移動したときは「裏で確認」にする。
+    // "checking" に戻すと、各ページとグローバル部品（PendingDreamsMonitor 等）が
+    // authStatus の変化を見て一斉に API を取り直し、画面移動のたびに
+    // 読み込み表示と /dreams の再取得が起きていたため。
+    // 確認の結果ログインが切れていれば、従来どおり unauthenticated にする。
+    const isBackgroundCheck = authStatusRef.current === "authenticated";
+
+    if (!isBackgroundCheck) {
+      setAuthStatus("checking");
+    }
 
     const verifyToken = async () => {
       try {
@@ -129,8 +154,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         if (!mounted) return;
 
         if (res?.user) {
+          const nextUser: User = { ...res.user, id: String(res.user.id) };
           setAuthHint(true);
-          setUser({ ...res.user, id: String(res.user.id) });
+          setUser((prev) => (isSameUser(prev, nextUser) ? prev : nextUser));
           setUserId(String(res.user.id));
           setAuthStatus("authenticated");
           setError(null);
@@ -154,6 +180,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           setAuthStatus("unauthenticated");
           setUser(null);
           setUserId(null);
+          return;
+        }
+
+        // 裏での確認が一時障害で失敗しただけなら、ログイン済みの表示を保つ。
+        // 次の画面移動でまた確認するので、ここではリトライも案内も出さない。
+        if (isBackgroundCheck) {
           return;
         }
 
