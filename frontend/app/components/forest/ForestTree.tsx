@@ -236,26 +236,35 @@ export default function ForestTree({
       </svg>
 
       {/* fruits */}
-      {fruits.map(({ dream: d, pos, col }) => {
+      {fruits.map(({ dream: d, pos, col }, i) => {
         const { x, y } = fruitXY(pos);
         const px = (x / 200) * width;
         const py = (y / 260) * height;
-        const sz = variant === "mini" ? 9 : 16;
+        // 夢は新しい順に並ぶので、先頭がいちばん新しい実。詳細画面では目立たせる。
+        const isNewest = i === 0 && variant === "detail";
+        const sz = variant === "mini" ? 9 : isNewest ? 20 : 16;
         return (
           <button
             key={d.id}
             type="button"
             onClick={(e) => { e.stopPropagation(); onTapFruit?.(d); }}
-            title={d.title}
-            aria-label={`ゆめ「${d.title}」をひらく`}
+            title={isNewest ? `いちばん あたらしい ゆめ: ${d.title}` : d.title}
+            aria-label={isNewest ? `いちばん あたらしい ゆめ「${d.title}」をひらく` : `ゆめ「${d.title}」をひらく`}
+            data-newest={isNewest ? "true" : undefined}
             style={{
               position: "absolute", left: px, top: py, transform: "translate(-50%,-50%)",
               width: sz, height: sz, borderRadius: "50%", border: "none", padding: 0, cursor: "pointer",
               background: `radial-gradient(circle at 35% 30%, #fff, ${col} 60%, ${col})`,
-              boxShadow: `0 0 10px 2px ${col}aa, 0 0 4px ${col}`,
-              animation: motion ? "forest-fruit-bob 3s ease-in-out infinite" : "none",
-              animationDelay: `${(pos.wobble * 2).toFixed(2)}s`,
-              zIndex: 6,
+              boxShadow: isNewest
+                ? `0 0 0 2px #fff, 0 0 16px 5px ${col}, 0 0 4px ${col}`
+                : `0 0 10px 2px ${col}aa, 0 0 4px ${col}`,
+              animation: motion
+                ? isNewest
+                  ? "forest-fruit-bob 3s ease-in-out infinite, forest-fruit-new 1.6s ease-in-out infinite"
+                  : "forest-fruit-bob 3s ease-in-out infinite"
+                : "none",
+              animationDelay: isNewest ? "0s" : `${(pos.wobble * 2).toFixed(2)}s`,
+              zIndex: isNewest ? 7 : 6,
             }}
           />
         );
