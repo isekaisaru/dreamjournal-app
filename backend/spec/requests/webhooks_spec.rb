@@ -506,6 +506,73 @@ RSpec.describe 'Webhooks API', type: :request do
           expect(canceled_subscription.reload.status).to eq('canceled')
           expect(user.reload.premium).to be true
         end
+
+        context '退会のあとで届いた場合（購読の行もユーザーも無い）' do
+          let(:subscription_object_double) do
+            double(
+              'StripeSubscription',
+              id: 'sub_test_cancelled',
+              customer: 'cus_withdrawn_123',
+              status: 'canceled',
+              current_period_end: nil
+            )
+          end
+
+          def post_deleted_event
+            post '/webhooks/stripe',
+              params: payload,
+              headers: {
+                'Content-Type' => 'application/json',
+                'Stripe-Signature' => sig_header,
+                'HOST' => 'backend'
+              }
+          end
+
+          before do
+            allow(Stripe::Webhook).to receive(:construct_event).and_return(subscription_deleted_event)
+          end
+
+          it '200 を返して処理済みにし、行は作らない（Stripe に再送させない）' do
+            expect { post_deleted_event }.to change(ProcessedWebhookEvent, :count).by(1)
+
+            expect(response).to have_http_status(:ok)
+            expect(Subscription.where(stripe_subscription_id: 'sub_test_cancelled')).to be_empty
+          end
+
+          it '退会の流れ（Stripe の解約 → User 削除）のあとに届いても 200' do
+            user = create(:user, premium: true, stripe_customer_id: 'cus_withdrawn_123')
+            create(
+              :subscription,
+              user: user,
+              stripe_subscription_id: 'sub_test_cancelled',
+              stripe_customer_id: 'cus_withdrawn_123',
+              status: 'active'
+            )
+            allow(Stripe::Subscription).to receive(:cancel)
+            # 退会時に顧客IDから Checkout・購読の一覧も見る版（#661）でも、外部 API を呼ばずに通るようにする。
+            empty_stripe_list = Stripe::ListObject.construct_from(object: 'list', data: [], has_more: false)
+            allow(Stripe::Checkout::Session).to receive(:list).and_return(empty_stripe_list)
+            allow(Stripe::Subscription).to receive(:list).and_return(empty_stripe_list)
+            SubscriptionCanceler.new(user).call
+            user.destroy!
+
+            post_deleted_event
+
+            expect(Stripe::Subscription).to have_received(:cancel).with('sub_test_cancelled')
+            expect(response).to have_http_status(:ok)
+            expect(Subscription.count).to eq(0)
+          end
+
+          it '行が無くても、その顧客のユーザーがいれば今までどおり canceled で同期する' do
+            user = create(:user, premium: true, stripe_customer_id: 'cus_withdrawn_123')
+
+            post_deleted_event
+
+            expect(response).to have_http_status(:ok)
+            expect(Subscription.find_by!(stripe_subscription_id: 'sub_test_cancelled').status).to eq('canceled')
+            expect(user.reload.premium).to be false
+          end
+        end
       end
 
       context '同じ stripe_checkout_session_id を2回受信した場合' do
@@ -1121,7 +1188,10 @@ RSpec.describe 'Webhooks API', type: :request do
           )
         end
 
-        it '処理完了にせず、User作成後の再送でcanceled状態を復旧する' do
+        # Checkout を作るときに User#stripe_customer_id を先に保存する（CheckoutController#persist_customer_reference!）ので、
+        # 購読の行もその顧客のユーザーも無いのは、退会で消えたか、このアプリの顧客ではない場合だけ。
+        # 外す権限が無いので処理済みにして 200 を返す（500 だと Stripe が数日再送を続ける）。
+        it '処理済みにして 200 を返し、行は作らない' do
           allow(Stripe::Webhook).to receive(:construct_event)
             .and_return(unresolved_deleted_event)
 
@@ -1133,28 +1203,8 @@ RSpec.describe 'Webhooks API', type: :request do
               'HOST' => 'backend'
             }
 
-          expect(response).to have_http_status(:internal_server_error)
-          expect(Subscription.where(stripe_subscription_id: 'sub_unresolved_deleted')).to be_empty
-          expect(ProcessedWebhookEvent.where(stripe_event_id: 'evt_unresolved_deleted')).to be_empty
-
-          user = create(
-            :user,
-            stripe_customer_id: 'cus_unresolved_deleted',
-            premium: true
-          )
-
-          post '/webhooks/stripe',
-            params: payload,
-            headers: {
-              'Content-Type' => 'application/json',
-              'Stripe-Signature' => sig_header,
-              'HOST' => 'backend'
-            }
-
-          subscription = Subscription.find_by!(stripe_subscription_id: 'sub_unresolved_deleted')
           expect(response).to have_http_status(:ok)
-          expect(subscription.status).to eq('canceled')
-          expect(user.reload.premium).to be false
+          expect(Subscription.where(stripe_subscription_id: 'sub_unresolved_deleted')).to be_empty
           expect(ProcessedWebhookEvent.where(stripe_event_id: 'evt_unresolved_deleted').count).to eq(1)
         end
       end

@@ -122,7 +122,8 @@ class AudioAnalysisService
         ],
         temperature: 0.7,
         # 以前は上限なし。推論モデルでは枠が必須なので、夢分析と同じ 600 にそろえる
-        max_tokens: 600
+        max_tokens: 600,
+        schema: OpenAiModels::Schemas::DREAM_ANALYSIS
       ))
     end
     OpenAiModels.log_usage(feature: :audio_analysis, model: model, response: response, duration_ms: duration_ms)
