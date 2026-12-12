@@ -86,7 +86,8 @@ RSpec.describe 'PUT /dreams/:id の書き込み順の逆転', type: :request do
     version = fetched_version
     current_headers = request_headers
 
-    pause_after_sql(/\ASELECT "dreams"\.\* FROM "dreams" WHERE "dreams"\."id" = (?!.*FOR UPDATE)/) do
+    # 自分の夢だけを探す読み込み（WHERE user_id = ? AND id = ?。行ロックなし）の直後で止める
+    pause_after_sql(/\ASELECT "dreams"\.\* FROM "dreams" WHERE "dreams"\."user_id" = \$1 AND "dreams"\."id" = (?!.*FOR UPDATE)/) do
       old_put = put_in_thread(edit_body('旧', '古い内容', version), pause: true)
       expect(reached.wait(WAIT_SECONDS)).to be(true), 'PUT①が読み込みまで進みませんでした'
 

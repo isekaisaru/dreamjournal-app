@@ -62,6 +62,14 @@ RSpec.describe OpenAiModels do
       expect(params).to include(max_completion_tokens: 2000, reasoning_effort: "low")
     end
 
+    it "gpt-6-luna に無い minimal や、費用の大きい xhigh / max は送らず low に戻す" do
+      %w[minimal xhigh max].each do |value|
+        ENV["OPENAI_REASONING_EFFORT"] = value
+        params = described_class.chat_parameters(model: "gpt-6-luna", messages: messages, max_tokens: 600, temperature: 0.7)
+        expect(params[:reasoning_effort]).to eq("low"), "#{value} は low に戻すはず"
+      end
+    end
+
     it "推論モデルかどうかを名前で見分ける" do
       expect(%w[gpt-6-luna gpt-5-mini o4-mini o3].map { |m| described_class.reasoning_model?(m) }).to all(be true)
       expect(%w[gpt-4o-mini gpt-4.1-mini gpt-4o].map { |m| described_class.reasoning_model?(m) }).to all(be false)
@@ -115,6 +123,38 @@ RSpec.describe OpenAiModels do
         "reasoning_tokens=96 duration_ms=1830 finish_reason=stop"
       )
       expect(lines.join).not_to include(marker)
+    end
+  end
+
+  describe "提供終了日の確認（API は呼ばない）" do
+    let(:image_model) { "gpt-image-2.6-flare" }
+
+    it "既定のモデルの終了日・後継・残り日数を返す" do
+      rows = described_class.model_status(today: Date.new(2026, 12, 3), image_model: image_model).index_by { |r| r[:role] }
+
+      expect(rows[:chat]).to include(model: "gpt-4o-mini", shutdown_on: Date.new(2027, 1, 14), replacement: "gpt-6-luna", days_left: 42)
+      expect(rows[:transcribe]).to include(model: "whisper-1", shutdown_on: Date.new(2027, 2, 26), replacement: "gpt-transcribe", days_left: 85)
+      expect(rows[:image]).to include(model: "gpt-image-2.6-flare", shutdown_on: nil, days_left: nil)
+    end
+
+    it "45日以内のものだけ警告し、終了後は「終了しています」と出す" do
+      warnings = described_class.shutdown_warnings(today: Date.new(2026, 12, 3), image_model: image_model)
+      expect(warnings.size).to eq(1)
+      expect(warnings.first).to include("chat model=gpt-4o-mini", "あと42日", "gpt-6-luna")
+
+      after = described_class.shutdown_warnings(today: Date.new(2027, 1, 15), image_model: image_model)
+      expect(after.first).to include("提供終了しています")
+    end
+
+    it "後継へ切り替え済みなら警告しない" do
+      ENV["OPENAI_CHAT_MODEL"] = "gpt-6-luna"
+      ENV["OPENAI_TRANSCRIBE_MODEL"] = "gpt-transcribe"
+      expect(described_class.shutdown_warnings(today: Date.new(2027, 2, 20), image_model: image_model)).to eq([])
+    end
+
+    it "まだ動いている画像モデル gpt-image-2 を環境変数で指定していたら警告する" do
+      warnings = described_class.shutdown_warnings(today: Date.new(2027, 1, 1), image_model: "gpt-image-2")
+      expect(warnings.join).to include("image model=gpt-image-2", "gpt-image-2.6-flare")
     end
   end
 end

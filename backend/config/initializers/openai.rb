@@ -16,3 +16,12 @@ else
   raise 'OPENAI_API_KEYが設定されていません。' if Rails.env.production?
   $openai_client = nil
 end
+# 使っている AI モデルの提供終了が近い（45日以内）か過ぎていたら、起動のたびにログで知らせる。
+# API は呼ばない。モデル名と日付だけを出す。テストでは出さない。
+Rails.application.config.after_initialize do
+  next if Rails.env.test?
+
+  OpenAiModels.shutdown_warnings.each { |message| Rails.logger.warn(message) }
+rescue StandardError => e
+  Rails.logger.warn("[ai_model] shutdown check skipped: #{e.class}")
+end
