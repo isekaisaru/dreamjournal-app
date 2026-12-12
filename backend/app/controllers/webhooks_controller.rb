@@ -175,7 +175,7 @@ class WebhooksController < ApplicationController
   end
 
   def handle_invoice_payment_succeeded(invoice, event_id)
-    stripe_subscription_id = extract_object_id(invoice.subscription)
+    stripe_subscription_id = extract_invoice_subscription_id(invoice)
     stripe_customer_id = extract_object_id(invoice.customer)
     raise InvalidCheckoutSessionPayloadError, 'Stripe invoice is missing subscription id' if stripe_subscription_id.blank?
 
@@ -290,10 +290,7 @@ class WebhooksController < ApplicationController
       if stripe_subscription.respond_to?(:customer)
         extract_object_id(stripe_subscription.customer).presence
       end
-    current_period_end_from_source =
-      if stripe_subscription.respond_to?(:current_period_end)
-        timestamp_to_time(stripe_subscription.current_period_end)
-      end
+    current_period_end_from_source = extract_subscription_period_end(stripe_subscription)
 
     subscription, user = upsert_subscription_with_retry!(stripe_subscription_id) do |subscription|
       stripe_customer_id = stripe_customer_id_from_source || fallback_customer_id || subscription.stripe_customer_id
@@ -306,7 +303,8 @@ class WebhooksController < ApplicationController
         user: user,
         stripe_customer_id: stripe_customer_id,
         status: status,
-        current_period_end: current_period_end_from_source || fallback_current_period_end
+        # 期間の終わりが読めなかったとき（新しい API の形で items が無い等）は、保存済みの値を nil で消さない
+        current_period_end: current_period_end_from_source || fallback_current_period_end || subscription.current_period_end
       )
       subscription.save!
 
@@ -400,6 +398,45 @@ class WebhooksController < ApplicationController
 
   def extract_object_id(value)
     value.respond_to?(:id) ? value.id : value
+  end
+
+  # Invoice の購読 ID は API の版で置き場所が違う。
+  # - 2025-03-30 以前: invoice.subscription
+  # - 2025-03-31.basil 以降: invoice.parent.subscription_details.subscription（invoice.subscription は無い）
+  # Webhook の本文は「送り先に設定した API の版」の形で届くので、どちらでも読めるようにする。
+  # StripeObject は無いキーを呼ぶと NoMethodError になるので、respond_to? で確かめてから読む。
+  def extract_invoice_subscription_id(invoice)
+    if invoice.respond_to?(:subscription)
+      legacy_id = extract_object_id(invoice.subscription)
+      return legacy_id if legacy_id.present?
+    end
+
+    return nil unless invoice.respond_to?(:parent) && invoice.parent.present?
+
+    parent = invoice.parent
+    return nil unless parent.respond_to?(:subscription_details) && parent.subscription_details.present?
+
+    details = parent.subscription_details
+    return nil unless details.respond_to?(:subscription)
+
+    extract_object_id(details.subscription)
+  end
+
+  # Subscription の期間の終わりも、basil 以降は購読ではなく各 item に移った。
+  # stripe-ruby 19 は API の版を固定しているので、Stripe::Subscription.retrieve の結果は新しい形になる。
+  # 古い形（購読に直接ある）を先に見て、無ければ item のうち一番遅い終わりを使う。
+  def extract_subscription_period_end(stripe_subscription)
+    if stripe_subscription.respond_to?(:current_period_end)
+      legacy = timestamp_to_time(stripe_subscription.current_period_end)
+      return legacy if legacy.present?
+    end
+
+    return nil unless stripe_subscription.respond_to?(:items) && stripe_subscription.items.respond_to?(:data)
+
+    period_ends = Array(stripe_subscription.items.data).filter_map do |item|
+      item.current_period_end if item.respond_to?(:current_period_end)
+    end
+    timestamp_to_time(period_ends.max)
   end
 
   def mark_checkout_attempt_completed!(session)
