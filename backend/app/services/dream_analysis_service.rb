@@ -30,7 +30,8 @@ class DreamAnalysisService
             { role: "user", content: "夢の内容: #{dream_content}" }
           ],
           temperature: 0.7,
-          max_tokens: 600
+          max_tokens: 600,
+          schema: OpenAiModels::Schemas::DREAM_ANALYSIS
         ))
       end
       OpenAiModels.log_usage(feature: :dream_analysis, model: model, response: response, duration_ms: duration_ms)

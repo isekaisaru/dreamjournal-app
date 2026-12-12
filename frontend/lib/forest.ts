@@ -35,6 +35,17 @@ export function nextLevelInfo(count: number) {
   return { atMax: false, into, span, remaining: nextMin - count, pct: Math.round((into / span) * 100) };
 }
 
+/**
+ * 木の下に出す「次の段階まで」のひとこと。
+ * 例: 「あと 3こ で『木』」/ 最大のときは「いちばん おおきく そだったよ」
+ */
+export function growthHint(count: number): string {
+  const nx = nextLevelInfo(count);
+  if (nx.atMax) return "いちばん おおきく そだったよ";
+  const next = LEVELS.find((l) => l.level.level === getGrowthLevel(count).level + 1);
+  return `あと ${nx.remaining}こ で「${next?.level.name ?? ""}」`;
+}
+
 export function getCanopyScale(level: number): number {
   const table = [0.5, 0.66, 0.82, 1.0, 1.22, 1.45];
   return table[Math.max(0, Math.min(level, table.length - 1))];

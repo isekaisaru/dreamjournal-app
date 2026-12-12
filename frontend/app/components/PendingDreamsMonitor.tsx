@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import apiClient from "@/lib/apiClient";
+import apiClient, { ApiError } from "@/lib/apiClient";
 import { Dream } from "@/app/types";
 import { useAuth } from "@/context/AuthContext";
 
@@ -10,6 +10,24 @@ import { useAuth } from "@/context/AuthContext";
 const POLLING_TIMEOUT_MS = 3 * 60 * 1000;
 // /api/dreams/statuses（と Rails）が一度に受けつける件数の上限
 const STATUS_BATCH_SIZE = 100;
+
+/**
+ * 分析待ちの夢の id を取得する。
+ * まず id だけを返す /dreams/pending_ids を使う（/dreams の全件取得より軽い）。
+ * バックエンドがまだ古い版で 404 のときだけ、従来の /dreams 全件から絞り込む。
+ */
+async function fetchPendingIds(): Promise<number[]> {
+  try {
+    const res = await apiClient.get<{ ids: number[] }>("/dreams/pending_ids");
+    return Array.isArray(res?.ids) ? res.ids : [];
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    const dreams = await apiClient.get<Dream[]>("/dreams");
+    return dreams
+      .filter((d) => d.analysis_status === "pending")
+      .map((d) => d.id);
+  }
+}
 
 export default function PendingDreamsMonitor() {
   const router = useRouter();
@@ -36,14 +54,7 @@ export default function PendingDreamsMonitor() {
   const refreshPendingList = useCallback(async () => {
     if (authStatus !== "authenticated") return;
     try {
-      // 最新の夢を取得してpendingのものを探す
-      // Note: キャッシュを確実に回避するためタイムスタンプ付与も検討できるが、
-      // apiClient側で no-store しているので通常は不要。
-      const dreams = await apiClient.get<Dream[]>("/dreams");
-
-      const ids = dreams
-        .filter((d) => d.analysis_status === "pending")
-        .map((d) => d.id);
+      const ids = await fetchPendingIds();
 
       // 前回のpendingIdsと比較して変更があれば更新
       setPendingIds((prev) => {

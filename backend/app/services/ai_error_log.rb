@@ -16,7 +16,7 @@ require "securerandom"
 #   AiErrorLog.error(feature: :dream_analysis, category: :invalid_json, error: e, response_length: content.length)
 module AiErrorLog
   FEATURES = %i[dream_analysis audio_analysis monthly_summary].freeze
-  CATEGORIES = %i[empty_response truncated invalid_json unexpected_shape api_error timeout save_failed unexpected_error].freeze
+  CATEGORIES = %i[empty_response truncated refusal invalid_json unexpected_shape api_error timeout save_failed unexpected_error].freeze
   UNKNOWN = "unknown"
 
   # 出力した行の相関 ID を返す（呼び出し側で使わなくてもよい）。

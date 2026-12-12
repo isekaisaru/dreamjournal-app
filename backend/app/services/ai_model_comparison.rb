@@ -62,7 +62,8 @@ class AiModelComparison
           { role: "user", content: "夢の内容: #{dream}" }
         ],
         max_tokens: 600,
-        temperature: 0.7
+        temperature: 0.7,
+        schema: OpenAiModels::Schemas::DREAM_ANALYSIS
       )
     end
     response, duration_ms = OpenAiModels.timed { @client.chat(parameters: params) }

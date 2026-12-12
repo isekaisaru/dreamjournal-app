@@ -40,6 +40,11 @@ export default function ForestGuide(props: Props) {
   const [open, setOpen] = useState(true);
   const { title, body } = buildMessage(props);
   const variantImg = props.variant === "forest" ? "home" : "praise";
+  // 「ゆめを かく」は記録画面へ直接。木の画面ではその子を選んだ状態で開く。
+  const newDreamHref =
+    props.variant === "tree"
+      ? `/dream/new?dream_profile_id=${props.profile.id}`
+      : "/dream/new";
 
   return (
     <div className="fixed bottom-4 right-4 z-40 hidden items-end gap-2 sm:flex">
@@ -61,7 +66,7 @@ export default function ForestGuide(props: Props) {
             <p className="text-sm font-bold">{title}</p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{body}</p>
             <Link
-              href="/home"
+              href={newDreamHref}
               className="mt-2 inline-block rounded-full bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground"
             >
               ゆめを かく
