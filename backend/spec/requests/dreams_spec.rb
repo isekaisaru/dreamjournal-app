@@ -174,11 +174,10 @@ RSpec.describe 'Dreams API', type: :request do
       it '他人の夢にはアクセスできない' do
         authenticated_get("/dreams/#{other_user_dream.id}", user)
 
-        expect(response).to have_http_status(:forbidden)
-        
-        json_response = JSON.parse(response.body)
-        expect(json_response).to have_key('error')
-        expect(json_response['error']).to include('アクセス権限')
+        # 存在しない夢と同じ 404・同じ本文にして、他人の夢が「ある」ことを推測させない
+        expect(response).to have_http_status(:not_found)
+        expect(JSON.parse(response.body)).to eq('error' => '指定された夢が見つかりません')
+        expect(response.body).not_to include('他人の夢')
       end
 
       it '存在しない夢IDの場合404エラーを返す' do
@@ -186,8 +185,8 @@ RSpec.describe 'Dreams API', type: :request do
 
         expect(response).to have_http_status(:not_found)
 
-        json_response = JSON.parse(response.body)
-        expect(json_response).to have_key('error')
+        # 他人の夢と同じ本文（どちらの理由で見つからないのか区別できない）
+        expect(JSON.parse(response.body)).to eq('error' => '指定された夢が見つかりません')
       end
 
       it '夢プロフィールの軽量情報を含める' do
@@ -283,7 +282,7 @@ RSpec.describe 'Dreams API', type: :request do
       it '他人の夢は更新できない' do
         authenticated_put("/dreams/#{other_user_dream.id}", user, params: update_params)
 
-        expect(response).to have_http_status(:forbidden)
+        expect(response).to have_http_status(:not_found)
       end
 
       it '存在しない夢IDの場合404エラーを返す' do
@@ -334,7 +333,7 @@ RSpec.describe 'Dreams API', type: :request do
           authenticated_delete("/dreams/#{other_user_dream.id}", user)
         }.not_to change(Dream, :count)
 
-        expect(response).to have_http_status(:forbidden)
+        expect(response).to have_http_status(:not_found)
       end
 
       it '存在しない夢IDの場合404エラーを返す' do
@@ -658,7 +657,7 @@ RSpec.describe 'Dreams API', type: :request do
       it '他人の夢は分析できない' do
         other_dream = create(:dream, user: other_user, content: 'secret')
         authenticated_post "/dreams/#{other_dream.id}/analyze", user
-        expect(response).to have_http_status(:forbidden)
+        expect(response).to have_http_status(:not_found)
       end
 
       it 'トライアル上限到達後でも分析済みの夢はキャッシュ結果を返す' do
@@ -896,7 +895,7 @@ RSpec.describe 'Dreams API', type: :request do
       it '他人の夢の分析結果は取得できない' do
         other_dream = create(:dream, user: other_user)
         authenticated_get "/dreams/#{other_dream.id}/analysis", user
-        expect(response).to have_http_status(:forbidden)
+        expect(response).to have_http_status(:not_found)
       end
     end
 
@@ -1126,13 +1125,13 @@ RSpec.describe 'Dreams API', type: :request do
         expect(JSON.parse(response.body)['limit_reached']).to eq(true)
       end
 
-      it '他人の夢は画像生成できない（403）' do
+      it '他人の夢は画像生成できない（404）' do
         other_dream = create(:dream, user: other_user, content: '秘密の夢')
         expect(images_client).not_to receive(:generate)
 
         authenticated_post "/dreams/#{other_dream.id}/generate_image", user
 
-        expect(response).to have_http_status(:forbidden)
+        expect(response).to have_http_status(:not_found)
       end
 
       describe '年齢帯ごとのプロンプトスタイル' do
