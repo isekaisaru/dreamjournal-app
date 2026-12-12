@@ -681,3 +681,167 @@ describe("deleteUser()", () => {
     expect(mockedDelete).not.toHaveBeenCalled();
   });
 });
+
+// ---------------------------------------------------------------------------
+// 7. ログイン済みで画面を移動したとき（裏で確認する）
+// ---------------------------------------------------------------------------
+
+describe("ログイン済みでの画面移動", () => {
+  const statusHistory: string[] = [];
+  const userHistory: unknown[] = [];
+
+  function HistoryReader() {
+    const ctx = useAuth();
+    statusHistory.push(ctx.authStatus);
+    userHistory.push(ctx.user);
+    captured.authStatus = ctx.authStatus;
+    captured.user = ctx.user;
+    captured.error = ctx.error;
+    captured.authUnavailable = ctx.authUnavailable;
+    return null;
+  }
+
+  function renderWithHistory() {
+    return render(
+      <AuthProvider>
+        <HistoryReader />
+      </AuthProvider>
+    );
+  }
+
+  async function renderLoggedInAtHome() {
+    localStorage.setItem(AUTH_HINT_KEY, "1");
+    mockedUsePathname.mockReturnValue("/home");
+    mockedGet.mockResolvedValueOnce({
+      user: { id: 1, username: "yume", trial_analysis_count: 0 },
+    } as never);
+    const utils = renderWithHistory();
+    await waitFor(() => {
+      expect(captured.authStatus).toBe("authenticated");
+    });
+    statusHistory.length = 0;
+    userHistory.length = 0;
+    return utils;
+  }
+
+  function navigateTo(
+    utils: ReturnType<typeof render>,
+    pathname: string
+  ) {
+    mockedUsePathname.mockReturnValue(pathname);
+    utils.rerender(
+      <AuthProvider>
+        <HistoryReader />
+      </AuthProvider>
+    );
+  }
+
+  beforeEach(() => {
+    statusHistory.length = 0;
+    userHistory.length = 0;
+  });
+
+  it("verify は行うが、authStatus を checking に戻さない", async () => {
+    const utils = await renderLoggedInAtHome();
+    mockedGet.mockResolvedValueOnce({
+      user: { id: 1, username: "yume", trial_analysis_count: 0 },
+    } as never);
+
+    navigateTo(utils, "/dream/new");
+
+    await waitFor(() => {
+      expect(mockedGet).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {});
+    expect(statusHistory).not.toContain("checking");
+    expect(captured.authStatus).toBe("authenticated");
+  });
+
+  it("中身が同じ user なら同じオブジェクトを使い続ける", async () => {
+    const utils = await renderLoggedInAtHome();
+    const before = captured.user;
+    mockedGet.mockResolvedValueOnce({
+      user: { id: 1, username: "yume", trial_analysis_count: 0 },
+    } as never);
+
+    navigateTo(utils, "/forest");
+
+    await waitFor(() => {
+      expect(mockedGet).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {});
+    expect(captured.user).toBe(before);
+  });
+
+  it("中身が変わっていれば user を新しくする（残り回数などを反映する）", async () => {
+    const utils = await renderLoggedInAtHome();
+    mockedGet.mockResolvedValueOnce({
+      user: { id: 1, username: "yume", trial_analysis_count: 1 },
+    } as never);
+
+    navigateTo(utils, "/insights");
+
+    await waitFor(() => {
+      expect(captured.user).toEqual({
+        id: "1",
+        username: "yume",
+        trial_analysis_count: 1,
+      });
+    });
+    expect(captured.authStatus).toBe("authenticated");
+  });
+
+  it("裏の確認で 401 なら unauthenticated にして authHint を消す", async () => {
+    const utils = await renderLoggedInAtHome();
+    mockedGet.mockRejectedValueOnce(makeApiError(401));
+
+    navigateTo(utils, "/settings");
+
+    await waitFor(() => {
+      expect(captured.authStatus).toBe("unauthenticated");
+    });
+    expect(captured.user).toBeNull();
+    expect(localStorage.getItem(AUTH_HINT_KEY)).toBeNull();
+    expect(statusHistory).not.toContain("checking");
+  });
+
+  it("裏の確認が一時障害なら、ログイン済みのままでリトライも案内も出さない", async () => {
+    const utils = await renderLoggedInAtHome();
+    jest.useFakeTimers();
+    try {
+      mockedGet.mockRejectedValueOnce(makeApiError(503));
+
+      navigateTo(utils, "/forest");
+      await act(async () => {});
+
+      expect(mockedGet).toHaveBeenCalledTimes(2);
+      expect(captured.authStatus).toBe("authenticated");
+      expect(captured.error).toBeNull();
+      expect(captured.authUnavailable).toBe(false);
+      expect(localStorage.getItem(AUTH_HINT_KEY)).toBe("1");
+
+      await act(async () => {
+        jest.advanceTimersByTime(7000);
+      });
+      expect(mockedGet).toHaveBeenCalledTimes(2);
+    } finally {
+      act(() => {
+        jest.runAllTimers();
+      });
+      jest.useRealTimers();
+    }
+  });
+
+  it("未ログインの状態から開いたときは、従来どおり checking から始める", async () => {
+    localStorage.setItem(AUTH_HINT_KEY, "1");
+    mockedUsePathname.mockReturnValue("/home");
+    mockedGet.mockResolvedValueOnce({ user: { id: 2 } } as never);
+
+    renderWithHistory();
+
+    await waitFor(() => {
+      expect(captured.authStatus).toBe("authenticated");
+    });
+    expect(statusHistory[0]).toBe("checking");
+  });
+});
