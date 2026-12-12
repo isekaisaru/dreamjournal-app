@@ -128,7 +128,7 @@ class DreamsController < ApplicationController
 
     if @dream.save
       @dream.reload
-      render json: @dream.as_json(include: :emotions), status: :created, location: @dream
+      render json: dream_write_response_json(@dream), status: :created, location: @dream
     else
       render json: { error: @dream.errors.full_messages }, status: :unprocessable_content
     end
@@ -150,7 +150,7 @@ class DreamsController < ApplicationController
 
     if saved
       @dream.reload
-      render json: @dream.as_json(include: :emotions)
+      render json: dream_write_response_json(@dream)
     else
       render json: { error: @dream.errors.full_messages }, status: :unprocessable_content
     end
@@ -378,6 +378,13 @@ class DreamsController < ApplicationController
         emotion_ids: [],
         analysis_json: [:analysis, :text, { emotion_tags: [] }]
       )
+    end
+
+    # create / update の応答。今までどおり全列＋感情を返すが、分析依頼の内部管理列だけは外す。
+    # 許可リスト（only:）に変えると今返しているキーが変わりうるので、ここでは除外リストにする。
+    # キーの一覧は spec/requests/dreams_response_keys_spec.rb で固定している。
+    def dream_write_response_json(dream)
+      dream.as_json(include: :emotions, except: Dream::ANALYSIS_REQUEST_COLUMNS)
     end
 
     def dream_list_json_options(only:)

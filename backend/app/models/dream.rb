@@ -6,6 +6,18 @@ class Dream < ApplicationRecord
   # （AIの分析結果・生成画像の保存では進めない）。
   USER_EDITABLE_ATTRIBUTES = %w[title content dream_profile_id emotion_ids].freeze
 
+  # 分析の依頼・実行権を管理する内部用の列（A1）。利用者には返さない。
+  # 特に analysis_claim_token は「このジョブだけが結果を書ける」という実行権なので、外に出すと危ない。
+  # 列そのものは A1a-2 のマイグレーションで足す。それより前でも、as_json(except:) は
+  # 存在しない列名を無視するので、この定数を先に置いても動きは変わらない。
+  # 注意: この列が本番 DB にある間は、この定数より前の版へコードを戻さない（戻すと列が API に出る）。
+  ANALYSIS_REQUEST_COLUMNS = %w[
+    analysis_request_id
+    analysis_requested_at
+    analysis_claim_token
+    analysis_claimed_at
+  ].freeze
+
   # 音声の夢は、録音を受け取った時点では「音声記録 YYYY/MM/DD HH:MM」（日本時間）の仮の題名にし、
   # 書き起こしができたら、その冒頭を題名にする（利用者が題名を直していなければ）。
   AUDIO_TITLE_TIME_ZONE = "Asia/Tokyo".freeze

@@ -315,7 +315,11 @@ CREATE TABLE public.dreams (
     generated_image_url text,
     image_generated_at timestamp(6) without time zone,
     dream_profile_id bigint NOT NULL,
-    edit_version integer DEFAULT 0 NOT NULL
+    edit_version integer DEFAULT 0 NOT NULL,
+    analysis_request_id uuid,
+    analysis_requested_at timestamp(6) without time zone,
+    analysis_claim_token uuid,
+    analysis_claimed_at timestamp(6) without time zone
 );
 
 
@@ -1324,6 +1328,7 @@ ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261211000000'),
 ('20261121000000'),
 ('20261110000000'),
 ('20260923000000'),
