@@ -38,6 +38,15 @@ class DreamsController < ApplicationController
     render json: @dreams.as_json(dream_list_json_options(only: index_columns - [:user_id]))
   end
 
+  # GET /dreams/pending_ids
+  # 画面の PendingDreamsMonitor が「分析待ちの夢はあるか」を知るためだけに使う。
+  # これまでは /dreams を全件（本文・分析結果・感情タグつき）取得して
+  # 絞り込んでいたため、id だけを1回のクエリで返す。
+  def pending_ids
+    ids = current_user.dreams.where(analysis_status: "pending").order(created_at: :desc).pluck(:id)
+    render json: { ids: ids }
+  end
+
   # GET /dreams/statuses?ids=1,2,3
   def statuses
     # 画面が問い合わせるのは分析待ちの夢だけなので 100 件あれば十分。
@@ -555,17 +564,12 @@ class DreamsController < ApplicationController
       end
     end
 
+    # 自分の夢の中からだけ探す。他人の夢も「存在しない夢」と同じ 404・同じ本文にして、
+    # ID を順に試しても、その番号の夢があるかどうかを推測できないようにする。
     def set_dream_and_authorize_user
-      @dream = Dream.find_by(id: params[:id])
+      @dream = current_user.dreams.find_by(id: params[:id])
+      return if @dream
 
-      unless @dream
-        render json: { error: '指定された夢が見つかりません' }, status: :not_found
-        return
-      end
-
-      unless @dream.user_id == @current_user.id
-        Rails.logger.warn "User #{@current_user.id} attemptec to access dream #{@dream.id} #{@dream.user_id}" if Rails.env.development?
-        render json: { error: "この夢へのアクセス権限がありません" }, status: :forbidden
-      end
+      render json: { error: '指定された夢が見つかりません' }, status: :not_found
     end
 end
