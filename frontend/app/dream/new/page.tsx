@@ -4,7 +4,7 @@ import DreamForm from "../../components/DreamForm";
 import MorpheusSmall from "../../components/MorpheusSmall";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import React, { useLayoutEffect, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { useAuth } from "../../../context/AuthContext";
 import Loading from "../../loading";
 import { createDream } from "@/lib/apiClient";
@@ -57,6 +57,9 @@ export default function NewDreamPage() {
   const [hasDraft, setHasDraft] = useState(false);
   const [isDraftChecked, setIsDraftChecked] = useState(false);
   const [showHarvest, setShowHarvest] = useState(false);
+  // お祝いのあとに進む先（いま保存した夢のページ）。id が取れなければホームへ。
+  const nextPathRef = useRef("/home");
+  const hasNavigatedRef = useRef(false);
 
   useLayoutEffect(() => {
     setHasDraft(!!sessionStorage.getItem("dream_draft_data"));
@@ -76,10 +79,17 @@ export default function NewDreamPage() {
 
     setIsSaving(true);
     try {
-      await createDream(formData);
+      const created = await createDream(formData);
+      nextPathRef.current =
+        created && typeof created.id === "number"
+          ? `/dream/${created.id}`
+          : "/home";
+      router.prefetch(nextPathRef.current);
       triggerDreamConfetti();
       showNightCeremonyToast();
-      // 「実がなった！」お祝いを表示。閉じると /home へ、「もりを みる」で /forest へ。
+      // 「実がなった！」お祝いを少し見せてから、いま書いた夢のページへ自動で進む。
+      // 「もりを みる」を押したときだけ /forest へ。
+      hasNavigatedRef.current = false;
       setShowHarvest(true);
     } catch (error) {
       console.error("Failed to save dream:", error);
@@ -87,6 +97,13 @@ export default function NewDreamPage() {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const goToSavedDream = () => {
+    if (hasNavigatedRef.current) return;
+    hasNavigatedRef.current = true;
+    // replace: 戻るボタンで空の記録フォームに戻らないようにする
+    router.replace(nextPathRef.current);
   };
 
   if (authStatus === "unauthenticated") {
@@ -162,10 +179,7 @@ export default function NewDreamPage() {
         layout="desktop-split"
       />
 
-      <HarvestCelebration
-        open={showHarvest}
-        onClose={() => router.push("/home")}
-      />
+      <HarvestCelebration open={showHarvest} onContinue={goToSavedDream} />
     </div>
   );
 }

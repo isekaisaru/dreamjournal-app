@@ -153,14 +153,15 @@ RSpec.describe 'AI の分析文と書き起こしをログに出さない', type
         end
       end
 
-      it '応答が空: 応答全体（ほかの項目に分析文が入っていても）を出さない' do
+      it '応答が空（断り）: 応答全体（ほかの項目に分析文が入っていても）を出さない' do
         allow(chat_client).to receive(:chat).and_return(
           'choices' => [{ 'message' => { 'content' => nil, 'refusal' => ANALYSIS_MARKER } }]
         )
 
         DreamAnalysisService.analyze('てすとのほんぶん')
 
-        expect(log_output.string).to include('category=empty_response')
+        # refusal は分類だけを出し、断りの文（ANALYSIS_MARKER）は出さない
+        expect(log_output.string).to include('category=refusal')
         expect_no_markers(log_output.string)
       end
 
