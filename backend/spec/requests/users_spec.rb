@@ -4,6 +4,37 @@ RSpec.describe 'Users API', type: :request do
   describe 'DELETE /users/:id' do
     it_behaves_like 'unauthorized request', :delete, '/users/0'
 
+    def empty_stripe_list
+      Stripe::ListObject.construct_from(object: 'list', data: [], has_more: false, url: '/v1/test')
+    end
+
+    # 退会時は顧客IDから Stripe 側の Checkout / 購読も確認する。既定は「何も無い」。
+    before do
+      allow(Stripe::Checkout::Session).to receive(:list).and_return(empty_stripe_list)
+      allow(Stripe::Subscription).to receive(:list).and_return(empty_stripe_list)
+    end
+
+    context 'Webhook が遅れて Subscription 行が無いが、Stripe では課金中の場合' do
+      it 'Stripe 側の購読を解約してからユーザーを削除する' do
+        user = create(:user, stripe_customer_id: 'cus_delayed_req_1')
+        allow(Stripe::Subscription).to receive(:list).and_return(
+          Stripe::ListObject.construct_from(
+            object: 'list',
+            data: [{ id: 'sub_delayed_req_1', object: 'subscription', status: 'active' }],
+            has_more: false,
+            url: '/v1/subscriptions'
+          )
+        )
+
+        expect(Stripe::Subscription).to receive(:cancel).with('sub_delayed_req_1')
+
+        authenticated_delete("/users/#{user.id}", user)
+
+        expect(response).to have_http_status(:ok)
+        expect(User.exists?(user.id)).to be false
+      end
+    end
+
     context 'active サブスクがあり、Stripe 解約に成功する場合' do
       it 'ユーザーを削除し 200 を返す' do
         user = create(:user)
